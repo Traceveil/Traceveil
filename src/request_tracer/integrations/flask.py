@@ -1,3 +1,4 @@
+# Not yet tested - under active development
 from __future__ import annotations
 
 import os
@@ -5,15 +6,17 @@ import time
 import uuid
 from datetime import UTC, datetime
 
+from flask import Flask
+
 from request_tracer.context import RequestBuffer, current_buffer
 from request_tracer.store import TraceStore
 from request_tracer.tracer import RequestTracer
 
 
 def install_flask(
-    app,
+    app: Flask,
     store: TraceStore,
-    trace_roots=None,
+    trace_roots: list[str] | None = None,
     capture_lines=True,
     sample=lambda request: True,
     max_events: int = 5000,
