@@ -20,6 +20,7 @@ sensitive data:
 import os
 
 from cryptography.fernet import Fernet, InvalidToken, MultiFernet
+from pydantic import BaseModel
 from sqlalchemy import Text
 from sqlalchemy.types import TypeDecorator
 
@@ -93,10 +94,35 @@ _SENSITIVE_NAME_PARTS = (
 )
 
 
+_REDACTED = "***REDACTED***"
+
+
 def is_sensitive_name(name: str) -> bool:
     lowered = name.lower()
     return any(part in lowered for part in _SENSITIVE_NAME_PARTS)
 
 
 def redact_repr(name: str, value_repr: str) -> str:
-    return "***REDACTED***" if is_sensitive_name(name) else value_repr
+    return _REDACTED if is_sensitive_name(name) else value_repr
+
+
+def _redact_value(value: any) -> any:
+    if isinstance(value, BaseModel):
+        return _redact_value(value.model_dump())
+
+    if isinstance(value, dict):
+        return {
+            key: (_REDACTED if is_sensitive_name(str(key)) else _redact_value(item))
+            for key, item in value.items()
+        }
+
+    if isinstance(value, list):
+        return [_redact_value(item) for item in value]
+
+    if isinstance(value, tuple):
+        return tuple(_redact_value(item) for item in value)
+
+    if isinstance(value, set):
+        return {_redact_value(item) for item in value}
+
+    return value

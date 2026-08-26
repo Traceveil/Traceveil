@@ -1,7 +1,8 @@
 import asyncio
 import os
 
-from complex_api import router as complex_api_router
+from app.api.complex import router as complex_api_router
+from app.api.sensitive import router as secrets_api_router
 from fastapi import FastAPI, HTTPException
 
 from request_tracer import TraceStore, install_fastapi
@@ -69,4 +70,5 @@ async def slow_checkout(user_id: int = 1, price: float = 100, delay: float = 0.0
     return {"user": user["name"], "final_price": final_price, "delay": delay}
 
 
-app.include_router(complex_api_router)
+app.include_router(secrets_api_router, tags=["Secret checks"])
+app.include_router(complex_api_router, tags=["Nested events (conditions, loops)"])

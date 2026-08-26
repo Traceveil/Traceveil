@@ -9,18 +9,25 @@ import time
 import types
 
 from request_tracer.context import current_buffer
-from request_tracer.crypto import redact_repr
+from request_tracer.crypto import (
+    _REDACTED,
+    _redact_value,
+    is_sensitive_name,
+    redact_repr,
+)
 
 _SELF_FILE = os.path.abspath(__file__)
 
 
 def _safe_repr(value, max_len: int = 200) -> str:
     try:
-        result = repr(value)
+        result = repr(_redact_value(value))
     except Exception as exc:
         result = f"<unrepr-able: {exc.__class__.__name__}>"
+
     if len(result) > max_len:
         result = result[:max_len] + "...(truncated)"
+
     return result
 
 
@@ -74,12 +81,32 @@ def _capture_globals(frame, extra_names: frozenset = frozenset()) -> dict:
 
 
 def _capture_source(filename: str, lineno: int) -> str:
-    """
-    Return the actual Python source code for the executed line.
-    """
-
     try:
-        return linecache.getline(filename, lineno).strip()
+        source = linecache.getline(filename, lineno).strip()
+
+        if not source:
+            return ""
+
+        try:
+            tree = ast.parse(source)
+        except SyntaxError:
+            return source
+
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Assign):
+                for target in node.targets:
+                    if isinstance(target, ast.Name) and is_sensitive_name(target.id):
+                        return f"{target.id} = {_REDACTED}"
+
+            elif (
+                isinstance(node, ast.AnnAssign)
+                and isinstance(node.target, ast.Name)
+                and is_sensitive_name(node.target.id)
+            ):
+                return f"{node.target.id} = {_REDACTED}"
+
+        return source
+
     except Exception:
         return ""
 
