@@ -1,0 +1,76 @@
+import asyncio
+import os
+
+from api_complex import router as complex_api_router
+from fastapi import FastAPI, HTTPException
+
+from request_tracer import TraceStore, install_fastapi
+
+app = FastAPI()
+
+store = TraceStore(
+    ignore_paths=[app.docs_url, app.openapi_url, app.redoc_url],
+    dev_mode=True,
+)
+
+# sample=lambda scope: True traces every request. In real use, gate this, e.g.:
+#   sample=lambda scope: dict(scope["headers"]).get(b"x-trace") == b"1"
+install_fastapi(
+    app, store, trace_roots=[os.path.dirname(__file__)], sample=lambda scope: True
+)
+
+
+USERS = {1: {"name": "Ada", "member": True}, 2: {"name": "Grace", "member": False}}
+A = 1029
+B = 100
+
+
+def calculate_discount(price, is_member):
+    if is_member:
+        rate = 0.15
+    elif price > 500:
+        rate = 0.10
+    else:
+        rate = 0.05
+
+    return price * rate
+
+
+async def load_user(user_id):
+    # simulate an async DB call
+    await asyncio.sleep(1)
+    return USERS.get(user_id)
+
+
+@app.get("/checkout")
+async def checkout(user_id: int = 1, price: float = 100):
+    global A, B
+    A = 10
+    user = await load_user(user_id)
+    if user is None:
+        raise HTTPException(status_code=404, detail="user not found")
+    final_price = calculate_discount(price, user["member"])
+    return {"user": user["name"], "final_price": final_price}
+
+
+@app.get("/broken")
+async def broken(user_id: int = 99):
+    user = await load_user(user_id)
+    # will raise if user_id isn't in the dict -- deliberate, to show exception capture
+    return {"member": user["member"]}  # type: ignore
+
+
+@app.get("/slow_checkout")
+async def slow_checkout(user_id: int = 1, price: float = 100, delay: float = 0.0):
+    """Awaits mid-request so concurrent requests interleave on the same
+    event-loop thread -- this is what actually exercises the refcounted
+    enable/disable and contextvar scoping."""
+    user = await load_user(user_id)
+    await asyncio.sleep(delay)  # <- yields control back to the event loop
+    if user is None:
+        raise HTTPException(status_code=404, detail="user not found")
+    final_price = calculate_discount(price, user["member"])
+    return {"user": user["name"], "final_price": final_price, "delay": delay}
+
+
+app.include_router(complex_api_router)

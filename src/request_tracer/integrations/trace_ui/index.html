@@ -1,0 +1,2973 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+   <meta charset="utf-8" />
+   <meta name="viewport" content="width=device-width, initial-scale=1" />
+   <title>Trace Viewer</title>
+
+   <link rel="preconnect" href="https://fonts.googleapis.com">
+   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+
+   <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap"
+      rel="stylesheet">
+
+   <style>
+      :root {
+         --bg-base: #14171c;
+         --bg-panel: #1b1f26;
+         --bg-elevated: #232933;
+         --border: #2a303b;
+         --border-soft: #232833;
+
+         --text: #e8e6df;
+         --text-muted: #8b93a1;
+         --text-faint: #5b6270;
+
+         --amber: #e8a33d;
+         --cyan: #5fb3b3;
+         --green: #6fcf97;
+         --red: #e5484d;
+
+         --font-ui: 'IBM Plex Sans', system-ui, sans-serif;
+         --font-mono: 'IBM Plex Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+      }
+
+      * {
+         box-sizing: border-box;
+      }
+
+      html,
+      body {
+         height: 100%;
+      }
+
+      body {
+         margin: 0;
+         background: var(--bg-base);
+         color: var(--text);
+         font-family: var(--font-ui);
+         font-size: 14px;
+         line-height: 1.5;
+      }
+
+      button,
+      input,
+      select {
+         font-family: inherit;
+         font-size: inherit;
+         color: inherit;
+      }
+
+      button {
+         background: var(--bg-elevated);
+         border: 1px solid var(--border);
+         color: var(--text);
+         border-radius: 6px;
+         padding: 6px 12px;
+         cursor: pointer;
+      }
+
+      button:hover {
+         border-color: #3a4250;
+      }
+
+      button:disabled {
+         opacity: .5;
+         cursor: not-allowed;
+      }
+
+      button:focus-visible,
+      input:focus-visible,
+      .node-row:focus-visible {
+         outline: 2px solid var(--cyan);
+         outline-offset: 2px;
+      }
+
+      code,
+      .mono {
+         font-family: var(--font-mono);
+      }
+
+      /* =========================================================
+         LAYOUT
+      ========================================================= */
+
+      .app {
+         display: flex;
+         flex-direction: column;
+         height: 100vh;
+      }
+
+      .topbar {
+         display: flex;
+         align-items: center;
+         gap: 14px;
+         padding: 14px 20px;
+         border-bottom: 1px solid var(--border);
+         background: var(--bg-panel);
+         flex-shrink: 0;
+      }
+
+      .topbar h1 {
+         font-size: 14px;
+         font-weight: 600;
+         letter-spacing: .08em;
+         text-transform: uppercase;
+         color: var(--text-muted);
+         margin: 0;
+         white-space: nowrap;
+      }
+
+      .topbar h1 span {
+         color: var(--amber);
+      }
+
+      .search {
+         flex: 1;
+         max-width: 380px;
+         position: relative;
+      }
+
+      .search input {
+         width: 100%;
+         background: var(--bg-elevated);
+         border: 1px solid var(--border);
+         border-radius: 6px;
+         padding: 7px 10px 7px 30px;
+         color: var(--text);
+      }
+
+      .search input::placeholder {
+         color: var(--text-faint);
+      }
+
+      .search svg {
+         position: absolute;
+         left: 9px;
+         top: 50%;
+         transform: translateY(-50%);
+         width: 14px;
+         height: 14px;
+         color: var(--text-faint);
+         pointer-events: none;
+      }
+
+      .topbar-spacer {
+         flex: 1;
+      }
+
+      select {
+         background: var(--bg-elevated);
+         border: 1px solid var(--border);
+         color: var(--text);
+         border-radius: 6px;
+         padding: 6px 10px;
+      }
+
+      .btn-danger {
+         background: transparent;
+         border-color: rgba(229, 72, 77, .4);
+         color: var(--red);
+      }
+
+      .btn-danger:hover {
+         background: rgba(229, 72, 77, .08);
+         border-color: var(--red);
+      }
+
+      .main {
+         flex: 1;
+         display: flex;
+         min-height: 0;
+      }
+
+      /* =========================================================
+         TRACE LIST
+      ========================================================= */
+
+      .list-panel {
+         width: 380px;
+         flex-shrink: 0;
+         border-right: 1px solid var(--border);
+         display: flex;
+         flex-direction: column;
+         min-height: 0;
+      }
+
+      .list-scroll {
+         flex: 1;
+         overflow-y: auto;
+      }
+
+      .list-row {
+         display: flex;
+         flex-direction: column;
+         gap: 5px;
+         padding: 10px 16px;
+         border-bottom: 1px solid var(--border-soft);
+         cursor: pointer;
+         width: 100%;
+         text-align: left;
+         background: transparent;
+         border-radius: 0;
+      }
+
+      .list-row:hover {
+         background: var(--bg-panel);
+         border-color: var(--border-soft);
+      }
+
+      .list-row.is-active {
+         background: var(--bg-elevated);
+         box-shadow: inset 3px 0 0 var(--amber);
+      }
+
+      .list-row-top {
+         display: flex;
+         align-items: center;
+         gap: 8px;
+      }
+
+      .method {
+         font-family: var(--font-mono);
+         font-size: 11px;
+         font-weight: 600;
+         color: var(--text-muted);
+      }
+
+      .path {
+         font-family: var(--font-mono);
+         font-size: 12.5px;
+         color: var(--text);
+         overflow: hidden;
+         text-overflow: ellipsis;
+         white-space: nowrap;
+         flex: 1;
+      }
+
+      .pill {
+         font-family: var(--font-mono);
+         font-size: 11px;
+         font-weight: 600;
+         padding: 1px 6px;
+         border-radius: 4px;
+         line-height: 1.6;
+         flex-shrink: 0;
+      }
+
+      .pill--ok {
+         color: var(--green);
+         background: rgba(111, 207, 151, .12);
+      }
+
+      .pill--warn {
+         color: var(--amber);
+         background: rgba(232, 163, 61, .12);
+      }
+
+      .pill--err {
+         color: var(--red);
+         background: rgba(229, 72, 77, .12);
+      }
+
+      .pill--neutral {
+         color: var(--text-muted);
+         background: rgba(139, 147, 161, .12);
+      }
+
+      .list-row-meta {
+         display: flex;
+         align-items: center;
+         gap: 8px;
+         font-size: 11px;
+         color: var(--text-faint);
+      }
+
+      .dur-track {
+         flex: 1;
+         height: 3px;
+         background: var(--bg-elevated);
+         border-radius: 2px;
+         overflow: hidden;
+      }
+
+      .dur-fill {
+         height: 100%;
+         border-radius: 2px;
+      }
+
+      .exc-flag {
+         color: var(--red);
+      }
+
+      .empty,
+      .loading,
+      .error-banner {
+         padding: 24px 20px;
+         color: var(--text-muted);
+         font-size: 13px;
+      }
+
+      .error-banner {
+         color: var(--red);
+      }
+
+      .error-banner button {
+         margin-top: 8px;
+      }
+
+      /* =========================================================
+         DETAIL
+      ========================================================= */
+
+      .detail-panel {
+         flex: 1;
+         min-width: 0;
+         display: flex;
+         flex-direction: column;
+         min-height: 0;
+      }
+
+      .detail-scroll {
+         flex: 1;
+         overflow-y: auto;
+         padding: 20px 28px 60px;
+      }
+
+      .placeholder {
+         height: 100%;
+         display: flex;
+         align-items: center;
+         justify-content: center;
+         color: var(--text-faint);
+         font-size: 13px;
+         text-align: center;
+         flex-direction: column;
+         gap: 6px;
+      }
+
+      .req-header {
+         display: flex;
+         flex-wrap: wrap;
+         align-items: baseline;
+         gap: 10px;
+         margin-bottom: 4px;
+      }
+
+      .req-header .method {
+         font-size: 15px;
+         color: var(--amber);
+      }
+
+      .req-header .path {
+         font-size: 15px;
+         white-space: normal;
+         word-break: break-all;
+      }
+
+      .req-sub {
+         display: flex;
+         flex-wrap: wrap;
+         gap: 14px;
+         color: var(--text-muted);
+         font-size: 12px;
+         margin: 8px 0 18px;
+      }
+
+      .req-sub b {
+         color: var(--text);
+         font-weight: 500;
+         font-family: var(--font-mono);
+      }
+
+      .banner {
+         border-radius: 6px;
+         padding: 10px 14px;
+         font-size: 12.5px;
+         margin-bottom: 16px;
+         font-family: var(--font-mono);
+         border: 1px solid transparent;
+      }
+
+      .banner--exc {
+         background: rgba(229, 72, 77, .08);
+         border-color: rgba(229, 72, 77, .35);
+         color: #ff9a9d;
+      }
+
+      .banner--trunc {
+         background: rgba(232, 163, 61, .08);
+         border-color: rgba(232, 163, 61, .35);
+         color: var(--amber);
+      }
+
+      .toolbar {
+         display: flex;
+         align-items: center;
+         gap: 8px;
+         margin-bottom: 14px;
+         flex-wrap: wrap;
+      }
+
+      .toolbar .spacer {
+         flex: 1;
+      }
+
+      .toggle {
+         display: flex;
+         align-items: center;
+         gap: 6px;
+         font-size: 12.5px;
+         color: var(--text-muted);
+         cursor: pointer;
+         user-select: none;
+      }
+
+      .toggle input {
+         accent-color: var(--amber);
+      }
+
+      .btn-ghost {
+         background: transparent;
+         border: 1px solid var(--border);
+         font-size: 12px;
+         padding: 5px 10px;
+         color: var(--text-muted);
+      }
+
+      .btn-ghost:hover {
+         color: var(--text);
+      }
+
+      /* =========================================================
+         TREE
+      ========================================================= */
+
+      .tree,
+      .tree-children {
+         list-style: none;
+         margin: 0;
+         padding: 0;
+      }
+
+      .tree-children {
+         margin-left: 15px;
+         padding-left: 14px;
+         border-left: 1px solid var(--border);
+      }
+
+      .node {
+         position: relative;
+      }
+
+      .node-row {
+         display: flex;
+         align-items: baseline;
+         gap: 8px;
+         padding: 4px 6px 4px 4px;
+         border-radius: 4px;
+         cursor: default;
+         font-family: var(--font-mono);
+         font-size: 12.5px;
+         position: relative;
+      }
+
+      .node-row.is-toggleable {
+         cursor: pointer;
+      }
+
+      .node-row.is-toggleable:hover {
+         background: var(--bg-panel);
+      }
+
+      .node-row::before {
+         content: "";
+         width: 7px;
+         height: 7px;
+         border-radius: 50%;
+         flex-shrink: 0;
+         margin-top: 5px;
+      }
+
+      .node--call>.node-row::before {
+         background: var(--amber);
+      }
+
+      .node--line>.node-row::before {
+         background: var(--cyan);
+         opacity: .7;
+      }
+
+      .node--return>.node-row::before {
+         background: var(--green);
+      }
+
+      .node--exception>.node-row::before {
+         background: var(--red);
+         box-shadow: 0 0 0 3px rgba(229, 72, 77, .18);
+      }
+
+      .node--branch>.node-row::before {
+         background: var(--cyan);
+         opacity: .9;
+      }
+
+      .caret {
+         width: 12px;
+         flex-shrink: 0;
+         color: var(--text-faint);
+         transition: transform .12s ease;
+         font-size: 10px;
+         margin-top: 2px;
+      }
+
+      .node.is-open>.node-row .caret {
+         transform: rotate(90deg);
+      }
+
+      .caret.spacer {
+         visibility: hidden;
+      }
+
+      .node-func {
+         color: var(--amber);
+         font-weight: 600;
+      }
+
+      .node-loc {
+         color: var(--text-faint);
+         font-size: 11px;
+      }
+
+      .node-ts {
+         color: var(--text-faint);
+         font-size: 11px;
+         margin-left: auto;
+         padding-left: 10px;
+         flex-shrink: 0;
+         white-space: nowrap;
+      }
+
+      .node-data {
+         color: var(--text-muted);
+         overflow-wrap: anywhere;
+      }
+
+      .node-source {
+         color: var(--text);
+         font-style: italic;
+         opacity: .85;
+      }
+
+      .node--line .node-data {
+         color: var(--text-faint);
+      }
+
+      .node--return .node-data {
+         color: var(--green);
+      }
+
+      .node--exception .node-func,
+      .node--exception .node-data {
+         color: #ff9a9d;
+      }
+
+      /* =========================================================
+         BRANCH EVENTS
+      ========================================================= */
+
+      .branch-result {
+         display: inline-flex;
+         align-items: center;
+         gap: 5px;
+         font-weight: 600;
+         min-width: 72px;
+      }
+
+      .branch-result.true {
+         color: var(--green);
+      }
+
+      .branch-result.false {
+         color: var(--red);
+      }
+
+      .branch-result.else {
+         color: var(--amber);
+      }
+
+      .branch-condition {
+         color: var(--text);
+         font-weight: 500;
+      }
+
+      .branch-landed {
+         color: var(--text-faint);
+         font-size: 11px;
+      }
+
+      .branch-event {
+         background: rgba(95, 179, 179, .045);
+         border-left: 2px solid rgba(95, 179, 179, .35);
+      }
+
+      .branch-event:hover {
+         background: rgba(95, 179, 179, .08);
+      }
+
+      .branch-detail {
+         display: block;
+         margin-left: 34px;
+         margin-top: -2px;
+         margin-bottom: 4px;
+         padding: 5px 8px;
+         color: var(--text-faint);
+         font-size: 11px;
+         font-family: var(--font-mono);
+      }
+
+      .branch-detail strong {
+         color: var(--text-muted);
+         font-weight: 500;
+      }
+
+      .tree-children.is-collapsed {
+         display: none;
+      }
+
+      ::-webkit-scrollbar {
+         width: 10px;
+         height: 10px;
+      }
+
+      ::-webkit-scrollbar-track {
+         background: transparent;
+      }
+
+      ::-webkit-scrollbar-thumb {
+         background: var(--bg-elevated);
+         border-radius: 6px;
+         border: 2px solid var(--bg-base);
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+         * {
+            transition: none !important;
+            animation: none !important;
+         }
+      }
+
+      @media (max-width: 820px) {
+
+         .main {
+            flex-direction: column;
+         }
+
+         .list-panel {
+            width: 100%;
+            max-height: 38vh;
+            border-right: none;
+            border-bottom: 1px solid var(--border);
+         }
+
+         .topbar {
+            flex-wrap: wrap;
+         }
+
+         .search {
+            max-width: none;
+            order: 3;
+            flex-basis: 100%;
+         }
+
+      }
+   </style>
+</head>
+
+<body>
+
+   <div class="app">
+
+      <!-- =====================================================
+           TOP BAR
+      ====================================================== -->
+
+      <div class="topbar">
+
+         <h1>
+            Trace<span>·</span>Viewer
+         </h1>
+
+         <div class="search">
+
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+
+               <circle cx="11" cy="11" r="7">
+               </circle>
+
+               <line x1="21" y1="21" x2="16.65" y2="16.65">
+               </line>
+
+            </svg>
+
+            <input id="searchInput" type="text" placeholder="Filter by path, method, or id…" autocomplete="off" />
+
+         </div>
+
+         <div class="topbar-spacer"></div>
+
+         <select id="limitSelect">
+
+            <option value="50">
+               50 traces
+            </option>
+
+            <option value="100" selected>
+               100 traces
+            </option>
+
+            <option value="200">
+               200 traces
+            </option>
+
+            <option value="500">
+               500 traces
+            </option>
+
+         </select>
+
+         <button id="refreshBtn" title="Refresh">
+
+            Refresh
+
+         </button>
+
+         <!-- DELETE ALL -->
+
+         <button id="deleteAllBtn" class="btn-danger" title="Delete all traces">
+
+            Delete all
+
+         </button>
+
+      </div>
+
+
+      <div class="main">
+
+         <!-- =================================================
+              TRACE LIST
+         ================================================== -->
+
+         <div class="list-panel">
+
+            <div id="listScroll" class="list-scroll">
+
+               <div class="loading">
+                  Loading traces…
+               </div>
+
+            </div>
+
+         </div>
+
+
+         <!-- =================================================
+              DETAIL
+         ================================================== -->
+
+         <div class="detail-panel">
+
+            <div id="detailScroll" class="detail-scroll">
+
+               <div class="placeholder">
+
+                  <div>
+                     No trace selected
+                  </div>
+
+                  <div style="color:var(--text-faint)">
+
+                     Pick a request on the left
+                     to inspect its execution.
+
+                  </div>
+
+               </div>
+
+            </div>
+
+         </div>
+
+      </div>
+
+   </div>
+
+
+   <script>
+
+      (function () {
+
+         "use strict";
+
+
+         const API_BASE = "";
+
+
+         const state = {
+
+            traces: [],
+
+            selectedId: null,
+
+            selectedTraceData: null,
+
+            showLines: false,
+
+            q: "",
+
+            limit: 100,
+
+            loadingList: false,
+
+            loadingDetail: false,
+
+            deleting: false
+
+         };
+
+
+         const el = {
+
+            listScroll:
+               document.getElementById("listScroll"),
+
+            detailScroll:
+               document.getElementById("detailScroll"),
+
+            searchInput:
+               document.getElementById("searchInput"),
+
+            limitSelect:
+               document.getElementById("limitSelect"),
+
+            refreshBtn:
+               document.getElementById("refreshBtn"),
+
+            deleteAllBtn:
+               document.getElementById("deleteAllBtn")
+
+         };
+
+
+         /* =====================================================
+            HELPERS
+         ===================================================== */
+
+         function escapeHtml(value) {
+
+            return String(value ?? "")
+               .replace(/[&<>"']/g, function (c) {
+
+                  return {
+
+                     "&": "&amp;",
+                     "<": "&lt;",
+                     ">": "&gt;",
+                     '"': "&quot;",
+                     "'": "&#39;"
+
+                  }[c];
+
+               });
+
+         }
+
+
+         function parseMaybeJson(raw) {
+
+            if (raw == null) {
+               return {};
+            }
+
+            if (typeof raw === "object") {
+               return raw;
+            }
+
+            try {
+
+               return JSON.parse(raw);
+
+            } catch (e) {
+
+               return {
+                  raw: String(raw)
+               };
+
+            }
+
+         }
+
+
+         function fmtMs(ms) {
+
+            if (ms == null) {
+               return "–";
+            }
+
+            const value = Number(ms);
+
+            if (!Number.isFinite(value)) {
+               return "–";
+            }
+
+            return value < 1000
+               ? `${value.toFixed(2)}ms`
+               : `${(value / 1000).toFixed(2)}s`;
+
+         }
+
+
+         function fmtTime(iso) {
+
+            if (!iso) {
+               return "–";
+            }
+
+            const d = new Date(iso);
+
+            if (isNaN(d.getTime())) {
+               return String(iso);
+            }
+
+            return d.toLocaleString(undefined, {
+
+               month: "short",
+               day: "numeric",
+               hour: "2-digit",
+               minute: "2-digit",
+               second: "2-digit"
+
+            });
+
+         }
+
+
+         function timeAgo(iso) {
+
+            if (!iso) {
+               return "";
+            }
+
+            const d = new Date(iso);
+
+            if (isNaN(d.getTime())) {
+               return "";
+            }
+
+            const diff =
+               (Date.now() - d.getTime()) / 1000;
+
+
+            if (diff < 5) {
+               return "just now";
+            }
+
+            if (diff < 60) {
+               return `${Math.floor(diff)}s ago`;
+            }
+
+            if (diff < 3600) {
+               return `${Math.floor(diff / 60)}m ago`;
+            }
+
+            if (diff < 86400) {
+               return `${Math.floor(diff / 3600)}h ago`;
+            }
+
+            return `${Math.floor(diff / 86400)}d ago`;
+
+         }
+
+
+         function statusPillClass(status, exception) {
+
+            if (exception) {
+               return "pill--err";
+            }
+
+            if (status == null) {
+               return "pill--neutral";
+            }
+
+            if (status >= 500) {
+               return "pill--err";
+            }
+
+            if (status >= 400) {
+               return "pill--warn";
+            }
+
+            return "pill--ok";
+
+         }
+
+
+         function shortFile(path) {
+
+            if (!path) {
+               return "";
+            }
+
+            const parts =
+               String(path).split("/");
+
+            return parts[parts.length - 1];
+
+         }
+
+
+         function fmtKeyValues(obj) {
+
+            const entries =
+               Object.entries(obj || {});
+
+
+            if (!entries.length) {
+               return "";
+            }
+
+
+            return entries
+               .map(([key, value]) =>
+                  `${key}=${value}`
+               )
+               .join(", ");
+
+         }
+
+
+         function debounce(fn, wait) {
+
+            let timer;
+
+            return (...args) => {
+
+               clearTimeout(timer);
+
+               timer =
+                  setTimeout(
+                     () => fn(...args),
+                     wait
+                  );
+
+            };
+
+         }
+
+
+         /* =====================================================
+            API
+         ===================================================== */
+
+         async function apiGet(path) {
+
+            const res =
+               await fetch(
+                  `${API_BASE}${path}`,
+                  {
+                     headers: {
+                        "Accept": "application/json"
+                     }
+                  }
+               );
+
+
+            if (!res.ok) {
+
+               const err =
+                  new Error(
+                     `Request failed (${res.status})`
+                  );
+
+               err.status =
+                  res.status;
+
+               throw err;
+
+            }
+
+
+            return res.json();
+
+         }
+
+
+         async function apiDelete(path) {
+
+            const res =
+               await fetch(
+                  `${API_BASE}${path}`,
+                  {
+                     method: "DELETE",
+                     headers: {
+                        "Accept": "application/json"
+                     }
+                  }
+               );
+
+
+            if (!res.ok) {
+
+               let message =
+                  `Delete failed (${res.status})`;
+
+
+               try {
+
+                  const data =
+                     await res.json();
+
+                  if (data.detail) {
+                     message =
+                        String(data.detail);
+                  }
+
+               } catch (e) {
+                  // Ignore JSON parsing errors.
+               }
+
+
+               const err =
+                  new Error(message);
+
+               err.status =
+                  res.status;
+
+               throw err;
+
+            }
+
+
+            /*
+             * Some DELETE endpoints return 204.
+             */
+
+            if (res.status === 204) {
+               return null;
+            }
+
+
+            const text =
+               await res.text();
+
+
+            if (!text) {
+               return null;
+            }
+
+
+            try {
+               return JSON.parse(text);
+            } catch (e) {
+               return null;
+            }
+
+         }
+
+
+         /* =====================================================
+            LOAD TRACES
+         ===================================================== */
+
+         async function loadTraces() {
+
+            state.loadingList = true;
+
+            renderList();
+
+
+            try {
+
+               const params =
+                  new URLSearchParams({
+                     limit: String(state.limit)
+                  });
+
+
+               if (state.q) {
+                  params.set(
+                     "q",
+                     state.q
+                  );
+               }
+
+
+               const data =
+                  await apiGet(
+                     `/api/traces?${params.toString()}`
+                  );
+
+
+               state.traces =
+                  Array.isArray(data)
+                     ? data
+                     : [];
+
+
+               state.loadingList =
+                  false;
+
+
+               /*
+                * If selected trace disappeared,
+                * clear selection.
+                */
+
+               if (
+                  state.selectedId &&
+                  !state.traces.some(
+                     t =>
+                        String(t.id) ===
+                        String(state.selectedId)
+                  )
+               ) {
+
+                  state.selectedId =
+                     null;
+
+                  state.selectedTraceData =
+                     null;
+
+                  showPlaceholder();
+
+               }
+
+
+               renderList();
+
+            } catch (e) {
+
+               state.loadingList =
+                  false;
+
+               renderListError(e);
+
+            }
+
+         }
+
+
+         /* =====================================================
+            DELETE ONE TRACE
+         ===================================================== */
+
+         async function deleteTrace(id) {
+
+            if (!id || state.deleting) {
+               return;
+            }
+
+
+            const trace =
+               state.traces.find(
+                  t =>
+                     String(t.id) ===
+                     String(id)
+               );
+
+
+            const label =
+               trace
+                  ? `${trace.method || ""} ${trace.path || ""}`
+                  : String(id);
+
+
+            const confirmed =
+               window.confirm(
+                  `Delete this trace?\n\n${label}\n\nThis cannot be undone.`
+               );
+
+
+            if (!confirmed) {
+               return;
+            }
+
+
+            state.deleting = true;
+
+
+            try {
+
+               await apiDelete(
+                  `/api/traces/${encodeURIComponent(id)}`
+               );
+
+
+               /*
+                * Clear current selection.
+                */
+
+               if (
+                  String(state.selectedId) ===
+                  String(id)
+               ) {
+
+                  state.selectedId =
+                     null;
+
+                  state.selectedTraceData =
+                     null;
+
+                  showPlaceholder();
+
+               }
+
+
+               await loadTraces();
+
+            } catch (e) {
+
+               window.alert(
+                  `Unable to delete trace:\n${e.message}`
+               );
+
+            } finally {
+
+               state.deleting =
+                  false;
+
+            }
+
+         }
+
+
+         /* =====================================================
+            DELETE ALL TRACES
+         ===================================================== */
+
+         async function deleteAllTraces() {
+
+            if (
+               state.deleting ||
+               !state.traces.length
+            ) {
+               return;
+            }
+
+
+            const confirmed =
+               window.confirm(
+                  `Delete ALL traces?\n\n` +
+                  `This will permanently remove ` +
+                  `${state.traces.length} visible traces ` +
+                  `and their events.\n\n` +
+                  `This cannot be undone.`
+               );
+
+
+            if (!confirmed) {
+               return;
+            }
+
+
+            /*
+             * Second confirmation for destructive action.
+             */
+
+            const second =
+               window.confirm(
+                  "Are you absolutely sure?\n\nDelete all stored traces?"
+               );
+
+
+            if (!second) {
+               return;
+            }
+
+
+            state.deleting =
+               true;
+
+
+            el.deleteAllBtn.disabled =
+               true;
+
+
+            try {
+
+               await apiDelete(
+                  "/api/traces"
+               );
+
+
+               state.selectedId =
+                  null;
+
+               state.selectedTraceData =
+                  null;
+
+
+               showPlaceholder();
+
+
+               await loadTraces();
+
+            } catch (e) {
+
+               window.alert(
+                  `Unable to delete traces:\n${e.message}`
+               );
+
+            } finally {
+
+               state.deleting =
+                  false;
+
+               el.deleteAllBtn.disabled =
+                  false;
+
+            }
+
+         }
+
+
+         /* =====================================================
+            PLACEHOLDER
+         ===================================================== */
+
+         function showPlaceholder() {
+
+            el.detailScroll.innerHTML = `
+
+               <div class="placeholder">
+
+                  <div>
+                     No trace selected
+                  </div>
+
+                  <div style="color:var(--text-faint)">
+                     Pick a request on the left
+                     to inspect its execution.
+                  </div>
+
+               </div>
+
+            `;
+
+         }
+
+
+         /* =====================================================
+            SELECT TRACE
+         ===================================================== */
+
+         async function selectTrace(id) {
+
+            state.selectedId =
+               id;
+
+
+            renderList();
+
+
+            state.loadingDetail =
+               true;
+
+
+            el.detailScroll.innerHTML = `
+
+               <div class="loading">
+                  Loading trace…
+               </div>
+
+            `;
+
+
+            try {
+
+               const data =
+                  await apiGet(
+                     `/api/traces/${encodeURIComponent(id)}`
+                  );
+
+
+               state.loadingDetail =
+                  false;
+
+
+               state.selectedTraceData =
+                  data;
+
+
+               renderDetail(data);
+
+            } catch (e) {
+
+               state.loadingDetail =
+                  false;
+
+
+               const msg =
+                  e.status === 404
+                     ? "Trace not found — it may have been deleted."
+                     : "Couldn't load this trace.";
+
+
+               el.detailScroll.innerHTML = `
+
+                  <div class="error-banner">
+
+                     ${escapeHtml(msg)}
+
+                     <div>
+
+                        <button
+                           id="retryDetailBtn">
+
+                           Retry
+
+                        </button>
+
+                     </div>
+
+                  </div>
+
+               `;
+
+
+               const retry =
+                  document.getElementById(
+                     "retryDetailBtn"
+                  );
+
+
+               if (retry) {
+
+                  retry.addEventListener(
+                     "click",
+                     () => selectTrace(id)
+                  );
+
+               }
+
+            }
+
+         }
+
+
+         /* =====================================================
+            LIST ERROR
+         ===================================================== */
+
+         function renderListError(e) {
+
+            el.listScroll.innerHTML = `
+
+               <div class="error-banner">
+
+                  Couldn't load traces
+                  (${escapeHtml(e.message)}).
+
+                  <div>
+
+                     <button
+                        id="retryListBtn">
+
+                        Retry
+
+                     </button>
+
+                  </div>
+
+               </div>
+
+            `;
+
+
+            document
+               .getElementById(
+                  "retryListBtn"
+               )
+               .addEventListener(
+                  "click",
+                  loadTraces
+               );
+
+         }
+
+
+         /* =====================================================
+            LIST RENDER
+         ===================================================== */
+
+         function renderList() {
+
+            if (state.loadingList) {
+
+               el.listScroll.innerHTML = `
+
+                  <div class="loading">
+                     Loading traces…
+                  </div>
+
+               `;
+
+               return;
+
+            }
+
+
+            if (!state.traces.length) {
+
+               el.listScroll.innerHTML = `
+
+                  <div class="empty">
+
+                     ${state.q
+                     ? "No traces match your search."
+                     : "No requests traced yet."
+                  }
+
+                  </div>
+
+               `;
+
+               return;
+
+            }
+
+
+            const maxDur =
+               Math.max(
+                  1,
+                  ...state.traces.map(
+                     t =>
+                        t.duration_ms || 0
+                  )
+               );
+
+
+            el.listScroll.innerHTML =
+               "";
+
+
+            for (const t of state.traces) {
+
+               const row =
+                  document.createElement(
+                     "button"
+                  );
+
+
+               row.type =
+                  "button";
+
+
+               row.className =
+                  "list-row" +
+                  (
+                     String(t.id) ===
+                        String(state.selectedId)
+                        ? " is-active"
+                        : ""
+                  );
+
+
+               const pillClass =
+                  statusPillClass(
+                     t.status_code,
+                     t.exception
+                  );
+
+
+               const durPct =
+                  Math.max(
+                     3,
+                     Math.round(
+                        (
+                           (t.duration_ms || 0) /
+                           maxDur
+                        ) * 100
+                     )
+                  );
+
+
+               const durColor =
+                  t.exception ||
+                     (
+                        t.status_code &&
+                        t.status_code >= 500
+                     )
+
+                     ? "var(--red)"
+
+                     : (
+                        t.status_code &&
+                        t.status_code >= 400
+                     )
+
+                        ? "var(--amber)"
+                        : "var(--green)";
+
+
+               row.innerHTML = `
+
+                  <div class="list-row-top">
+
+                     <span class="method">
+                        ${escapeHtml(
+                  t.method || ""
+               )}
+                     </span>
+
+                     <span
+                        class="path"
+                        title="${escapeHtml(
+                  t.path || ""
+               )}"
+                     >
+                        ${escapeHtml(
+                  t.path || ""
+               )}
+                     </span>
+
+                     <span
+                        class="pill ${pillClass}"
+                     >
+                        ${t.status_code ?? "—"}
+                     </span>
+
+                  </div>
+
+
+                  <div class="list-row-meta">
+
+                     <span>
+                        ${escapeHtml(
+                  timeAgo(
+                     t.started_at
+                  )
+               )}
+                     </span>
+
+                     <div class="dur-track">
+
+                        <div
+                           class="dur-fill"
+                           style="
+                              width:${durPct}%;
+                              background:${durColor}
+                           "
+                        ></div>
+
+                     </div>
+
+                     <span>
+                        ${fmtMs(
+                  t.duration_ms
+               )}
+                     </span>
+
+                     ${t.exception
+                     ? `
+                              <span
+                                 class="exc-flag"
+                                 title="Unhandled exception"
+                              >
+                                 ⚠
+                              </span>
+                           `
+                     : ""
+                  }
+
+                  </div>
+
+               `;
+
+
+               row.addEventListener(
+                  "click",
+                  () =>
+                     selectTrace(t.id)
+               );
+
+
+               el.listScroll.appendChild(
+                  row
+               );
+
+            }
+
+         }
+
+
+         /* =====================================================
+            TREE BUILDING
+         ===================================================== */
+
+         function normalizeEvent(event) {
+
+            return {
+
+               ...event,
+
+               type:
+                  String(
+                     event.type || ""
+                  )
+                     .trim()
+                     .toLowerCase(),
+
+               data:
+                  parseMaybeJson(
+                     event.data
+                  ),
+
+               children: []
+
+            };
+
+         }
+
+
+         function buildTree(events) {
+
+            const sorted =
+               [...events]
+                  .sort(
+                     (a, b) =>
+                        a.seq - b.seq
+                  );
+
+
+            const root = {
+
+               type: "root",
+
+               children: []
+
+            };
+
+
+            const stack =
+               [root];
+
+
+            for (const rawEvent of sorted) {
+
+               const node =
+                  normalizeEvent(
+                     rawEvent
+                  );
+
+
+               const current =
+                  stack[
+                  stack.length - 1
+                  ];
+
+
+               current.children.push(
+                  node
+               );
+
+
+               /*
+                * Function call opens a frame.
+                */
+
+               if (
+                  node.type === "call"
+               ) {
+
+                  stack.push(
+                     node
+                  );
+
+               }
+
+
+               /*
+                * Return closes a frame.
+                */
+
+               else if (
+                  node.type === "return" &&
+                  stack.length > 1
+               ) {
+
+                  stack.pop();
+
+               }
+
+            }
+
+
+            return root.children;
+
+         }
+
+
+         /* =====================================================
+            BRANCH
+         ===================================================== */
+
+         function renderBranch(node) {
+
+            const data =
+               node.data || {};
+
+
+            const result =
+               String(
+                  data.result || ""
+               ).toLowerCase();
+
+
+            let resultClass =
+               "false";
+
+            let icon =
+               "✗";
+
+            let label =
+               "FALSE";
+
+
+            if (
+               result === "true"
+            ) {
+
+               resultClass =
+                  "true";
+
+               icon =
+                  "✓";
+
+               label =
+                  "TRUE";
+
+            }
+
+            else if (
+               result === "false_to_else" ||
+               result === "else"
+            ) {
+
+               resultClass =
+                  "else";
+
+               icon =
+                  "→";
+
+               label =
+                  "ELSE";
+
+            }
+
+
+            const condition =
+               data.condition ||
+               "condition";
+
+
+            const landed =
+               data.landed_at != null
+                  ? data.landed_at
+                  : "–";
+
+
+            return `
+
+               <span
+                  class="branch-result ${resultClass}"
+               >
+                  ${icon} ${label}
+               </span>
+
+               <span class="branch-condition">
+                  ${escapeHtml(
+               condition
+            )}
+               </span>
+
+               <span class="branch-landed">
+                  → line
+                  ${escapeHtml(
+               landed
+            )}
+               </span>
+
+            `;
+
+         }
+
+
+         /* =====================================================
+            NODE LABEL
+         ===================================================== */
+
+         function nodeLabel(node) {
+
+            const loc =
+               `${shortFile(node.file)}:${node.line}`;
+
+
+            const data =
+               node.data || {};
+
+
+            /*
+             * CALL
+             */
+
+            if (
+               node.type === "call"
+            ) {
+
+               return `
+
+                  <span class="node-func">
+                     ${escapeHtml(
+                  node.func
+               )}()
+                  </span>
+
+                  <span class="node-loc">
+                     ${escapeHtml(
+                  loc
+               )}
+                  </span>
+
+                  <span class="node-data">
+                     ${escapeHtml(
+                  fmtKeyValues(
+                     data.args
+                  )
+               )}
+                  </span>
+
+                  <span class="node-ts">
+                     ${fmtMs(
+                  node.ts_ms
+               )}
+                  </span>
+
+               `;
+
+            }
+
+
+            /*
+             * LINE
+             */
+
+            if (node.type === "line") {
+
+               const globalsWithPrefix = Object.fromEntries(
+                  Object.entries(data.globals || {}).map(([k, v]) => [`global:${k}`, v])
+               );
+
+               const combinedVars = fmtKeyValues({
+                  ...(data.locals || {}),
+                  ...globalsWithPrefix
+               });
+
+               return `
+
+                  <span class="node-loc">
+                     ${escapeHtml(loc)}
+                  </span>
+
+                  ${data.source
+                     ? `<span class="node-source">${escapeHtml(data.source)}</span>`
+                     : ""
+                  }
+
+                  <span class="node-data">
+                     ${escapeHtml(combinedVars)}
+                  </span>
+
+                  <span class="node-ts">
+                     ${fmtMs(node.ts_ms)}
+                  </span>
+
+               `;
+
+            }
+
+
+            /*
+             * BRANCH
+             */
+
+            if (
+               node.type === "branch"
+            ) {
+
+               return renderBranch(
+                  node
+               );
+
+            }
+
+
+            /*
+             * RETURN
+             */
+
+            if (
+               node.type === "return"
+            ) {
+
+               return `
+
+                  <span class="node-func">
+                     return
+                  </span>
+
+                  <span class="node-data">
+                     ${escapeHtml(
+                  data.return_value ?? ""
+               )}
+                  </span>
+
+                  <span class="node-ts">
+                     ${fmtMs(
+                  node.ts_ms
+               )}
+                  </span>
+
+               `;
+
+            }
+
+
+            /*
+             * EXCEPTION
+             */
+
+            if (
+               node.type === "exception"
+            ) {
+
+               return `
+
+                  <span class="node-func">
+
+                     ⚠
+                     ${escapeHtml(
+                  data.exc_type ||
+                  "Exception"
+               )}
+
+                  </span>
+
+                  <span class="node-loc">
+                     ${escapeHtml(
+                  loc
+               )}
+                  </span>
+
+                  <span class="node-data">
+                     ${escapeHtml(
+                  data.exc_value ||
+                  ""
+               )}
+                  </span>
+
+                  <span class="node-ts">
+                     ${fmtMs(
+                  node.ts_ms
+               )}
+                  </span>
+
+               `;
+
+            }
+
+
+            /*
+             * UNKNOWN EVENT
+             */
+
+            return `
+
+               <span class="node-func">
+                  ${escapeHtml(
+               node.type ||
+               "event"
+            )}
+               </span>
+
+               <span class="node-data">
+                  ${escapeHtml(
+               JSON.stringify(
+                  data
+               )
+            )}
+               </span>
+
+               <span class="node-ts">
+                  ${fmtMs(
+               node.ts_ms
+            )}
+               </span>
+
+            `;
+
+         }
+
+
+         /* =====================================================
+            NODE RENDER
+         ===================================================== */
+
+         function renderNode(
+            node,
+            depth
+         ) {
+
+            const li =
+               document.createElement(
+                  "li"
+               );
+
+
+            const hasChildren =
+               node.children &&
+               node.children.length > 0;
+
+
+            li.className =
+               `node node--${node.type}` +
+               (
+                  hasChildren &&
+                     depth < 1
+                     ? " is-open"
+                     : ""
+               );
+
+
+            if (
+               node.type === "branch"
+            ) {
+
+               li.classList.add(
+                  "branch-event"
+               );
+
+            }
+
+
+            const row =
+               document.createElement(
+                  "div"
+               );
+
+
+            row.className =
+               "node-row" +
+               (
+                  hasChildren
+                     ? " is-toggleable"
+                     : ""
+               );
+
+
+            row.tabIndex =
+               hasChildren
+                  ? 0
+                  : -1;
+
+
+            row.innerHTML = `
+
+               <span
+                  class="caret ${hasChildren
+                  ? ""
+                  : "spacer"
+               }"
+               >
+                  ▸
+               </span>
+
+               ${nodeLabel(node)}
+
+            `;
+
+
+            li.appendChild(
+               row
+            );
+
+
+            /*
+             * Branch explanation.
+             */
+
+            if (
+               node.type === "branch"
+            ) {
+
+               const data =
+                  node.data || {};
+
+
+               const detail =
+                  document.createElement(
+                     "div"
+                  );
+
+
+               detail.className =
+                  "branch-detail";
+
+
+               const result =
+                  String(
+                     data.result || ""
+                  ).toLowerCase();
+
+
+               let explanation =
+                  "";
+
+
+               if (
+                  result === "true"
+               ) {
+
+                  explanation =
+                     "Condition evaluated to TRUE. " +
+                     "The body of this branch executed.";
+
+               }
+
+               else if (
+                  result === "false_to_else"
+               ) {
+
+                  explanation =
+                     "Condition evaluated to FALSE. " +
+                     "Execution continued to the ELSE branch.";
+
+               }
+
+               else {
+
+                  explanation =
+                     "Condition evaluated to FALSE. " +
+                     "Execution continued to the next branch.";
+
+               }
+
+
+               detail.innerHTML = `
+
+                  <strong>
+                     ${escapeHtml(
+                  explanation
+               )}
+                  </strong>
+
+               `;
+
+
+               li.appendChild(
+                  detail
+               );
+
+            }
+
+
+            /*
+             * Children.
+             */
+
+            if (
+               hasChildren
+            ) {
+
+               const childList =
+                  document.createElement(
+                     "ul"
+                  );
+
+
+               childList.className =
+                  "tree-children" +
+                  (
+                     li.classList.contains(
+                        "is-open"
+                     )
+                        ? ""
+                        : " is-collapsed"
+                  );
+
+
+               for (
+                  const child of node.children
+               ) {
+
+                  childList.appendChild(
+                     renderNode(
+                        child,
+                        depth + 1
+                     )
+                  );
+
+               }
+
+
+               li.appendChild(
+                  childList
+               );
+
+
+               const toggle =
+                  () => {
+
+                     li.classList.toggle(
+                        "is-open"
+                     );
+
+                     childList.classList.toggle(
+                        "is-collapsed"
+                     );
+
+                  };
+
+
+               row.addEventListener(
+                  "click",
+                  toggle
+               );
+
+
+               row.addEventListener(
+                  "keydown",
+                  (ev) => {
+
+                     if (
+                        ev.key === "Enter" ||
+                        ev.key === " "
+                     ) {
+
+                        ev.preventDefault();
+
+                        toggle();
+
+                     }
+
+                  }
+               );
+
+            }
+
+
+            return li;
+
+         }
+
+
+         /* =====================================================
+            TREE FILTER
+         ===================================================== */
+
+         function renderTree(
+            container,
+            events
+         ) {
+
+            /*
+             * Line events are optional.
+             * Branch events are always kept.
+             */
+
+            const filtered =
+               state.showLines
+                  ? events
+                  : events.filter(
+                     e =>
+                        String(
+                           e.type || ""
+                        )
+                           .toLowerCase() !==
+                        "line"
+                  );
+
+
+            const tree =
+               buildTree(
+                  filtered
+               );
+
+
+            const ul =
+               document.createElement(
+                  "ul"
+               );
+
+
+            ul.className =
+               "tree";
+
+
+            for (
+               const node of tree
+            ) {
+
+               ul.appendChild(
+                  renderNode(
+                     node,
+                     0
+                  )
+               );
+
+            }
+
+
+            container.innerHTML =
+               "";
+
+
+            container.appendChild(
+               ul
+            );
+
+         }
+
+
+         /* =====================================================
+            DETAIL RENDER
+         ===================================================== */
+
+         function renderDetail(data) {
+
+            const r =
+               data.request || {};
+
+
+            const wrap =
+               document.createElement(
+                  "div"
+               );
+
+
+            wrap.innerHTML = `
+
+               <div class="req-header">
+
+                  <span class="method">
+                     ${escapeHtml(
+               r.method
+            )}
+                  </span>
+
+                  <span class="path">
+
+                     ${escapeHtml(
+               r.path
+            )}
+
+                     ${r.query_string
+                  ? "?" +
+                  escapeHtml(
+                     r.query_string
+                  )
+                  : ""
+               }
+
+                  </span>
+
+                  <span
+                     class="pill ${statusPillClass(
+                  r.status_code,
+                  r.exception
+               )}"
+                  >
+                     ${r.status_code ?? "—"}
+                  </span>
+
+               </div>
+
+
+               <div class="req-sub">
+
+                  <span>
+
+                     id
+
+                     <b>
+                        ${escapeHtml(
+                  r.id
+               )}
+                     </b>
+
+                  </span>
+
+                  <span>
+                     ${escapeHtml(
+                  fmtTime(
+                     r.started_at
+                  )
+               )}
+                  </span>
+
+                  <span>
+
+                     duration
+
+                     <b>
+                        ${fmtMs(
+                  r.duration_ms
+               )}
+                     </b>
+
+                  </span>
+
+                  <span>
+
+                     from
+
+                     <b>
+                        ${escapeHtml(
+                  r.remote_addr ||
+                  "–"
+               )}
+                     </b>
+
+                  </span>
+
+                  <span>
+
+                     events
+
+                     <b>
+                        ${r.event_count ??
+               (data.events || [])
+                  .length
+               }
+                     </b>
+
+                  </span>
+
+               </div>
+
+
+               ${r.exception
+                  ? `
+
+                        <div
+                           class="banner banner--exc"
+                        >
+
+                           ⚠ Unhandled exception:
+
+                           ${escapeHtml(
+                     r.exception
+                  )}
+
+                        </div>
+
+                     `
+                  : ""
+               }
+
+
+               ${r.truncated
+                  ? `
+
+                        <div
+                           class="banner banner--trunc"
+                        >
+
+                           Trace truncated —
+                           this request hit
+                           the event cap.
+
+                        </div>
+
+                     `
+                  : ""
+               }
+
+
+               <div class="toolbar">
+
+                  <label class="toggle">
+
+                     <input
+                        type="checkbox"
+                        id="showLinesToggle"
+                        ${state.showLines
+                  ? "checked"
+                  : ""
+               }
+                     />
+
+                     Show line-level events
+
+                  </label>
+
+
+                  <div class="spacer"></div>
+
+
+                  <button
+                     class="btn-ghost"
+                     id="expandAllBtn"
+                  >
+                     Expand all
+                  </button>
+
+
+                  <button
+                     class="btn-ghost"
+                     id="collapseAllBtn"
+                  >
+                     Collapse all
+                  </button>
+
+
+                  <!-- DELETE SELECTED -->
+
+                  <button
+                     class="btn-ghost btn-danger"
+                     id="deleteTraceBtn"
+                  >
+                     Delete trace
+                  </button>
+
+               </div>
+
+
+               <div id="treeContainer"></div>
+
+            `;
+
+
+            el.detailScroll.innerHTML =
+               "";
+
+
+            el.detailScroll.appendChild(
+               wrap
+            );
+
+
+            const treeContainer =
+               document.getElementById(
+                  "treeContainer"
+               );
+
+
+            renderTree(
+               treeContainer,
+               data.events || []
+            );
+
+
+            /* =================================================
+               SHOW LINES
+            ================================================= */
+
+            document
+               .getElementById(
+                  "showLinesToggle"
+               )
+               .addEventListener(
+                  "change",
+                  (ev) => {
+
+                     state.showLines =
+                        ev.target.checked;
+
+
+                     renderTree(
+                        treeContainer,
+                        data.events || []
+                     );
+
+                  }
+               );
+
+
+            /* =================================================
+               EXPAND ALL
+            ================================================= */
+
+            document
+               .getElementById(
+                  "expandAllBtn"
+               )
+               .addEventListener(
+                  "click",
+                  () => {
+
+                     treeContainer
+                        .querySelectorAll(
+                           ".node"
+                        )
+                        .forEach(
+                           n =>
+                              n.classList.add(
+                                 "is-open"
+                              )
+                        );
+
+
+                     treeContainer
+                        .querySelectorAll(
+                           ".tree-children"
+                        )
+                        .forEach(
+                           n =>
+                              n.classList.remove(
+                                 "is-collapsed"
+                              )
+                        );
+
+                  }
+               );
+
+
+            /* =================================================
+               COLLAPSE ALL
+            ================================================= */
+
+            document
+               .getElementById(
+                  "collapseAllBtn"
+               )
+               .addEventListener(
+                  "click",
+                  () => {
+
+                     treeContainer
+                        .querySelectorAll(
+                           ".node"
+                        )
+                        .forEach(
+                           n =>
+                              n.classList.remove(
+                                 "is-open"
+                              )
+                        );
+
+
+                     treeContainer
+                        .querySelectorAll(
+                           ".tree-children"
+                        )
+                        .forEach(
+                           n =>
+                              n.classList.add(
+                                 "is-collapsed"
+                              )
+                        );
+
+                  }
+               );
+
+
+            /* =================================================
+               DELETE SELECTED
+            ================================================= */
+
+            document
+               .getElementById(
+                  "deleteTraceBtn"
+               )
+               .addEventListener(
+                  "click",
+                  () =>
+                     deleteTrace(
+                        r.id
+                     )
+               );
+
+         }
+
+
+         /* =====================================================
+            EVENTS
+         ===================================================== */
+
+         const debouncedSearch =
+            debounce(
+               () => {
+
+                  state.q =
+                     el.searchInput
+                        .value
+                        .trim();
+
+
+                  loadTraces();
+
+               },
+               300
+            );
+
+
+         el.searchInput.addEventListener(
+            "input",
+            debouncedSearch
+         );
+
+
+         el.limitSelect.addEventListener(
+            "change",
+            () => {
+
+               state.limit =
+                  parseInt(
+                     el.limitSelect.value,
+                     10
+                  );
+
+
+               loadTraces();
+
+            }
+         );
+
+
+         /*
+          * Refresh ONLY when clicked.
+          */
+
+         el.refreshBtn.addEventListener(
+            "click",
+            loadTraces
+         );
+
+
+         /*
+          * Delete all.
+          */
+
+         el.deleteAllBtn.addEventListener(
+            "click",
+            deleteAllTraces
+         );
+
+
+         /*
+          * Initial page load.
+          */
+
+         loadTraces();
+
+      })();
+
+   </script>
+
+</body>
+
+</html>
