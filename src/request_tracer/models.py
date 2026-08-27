@@ -5,6 +5,8 @@ from datetime import datetime
 from sqlalchemy import Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
+from request_tracer.crypto import EncryptedText
+
 
 class Base(DeclarativeBase):
     pass
@@ -13,15 +15,18 @@ class Base(DeclarativeBase):
 class Request(Base):
     __tablename__ = "requests"
 
+    # id, method, path must stay plaintext;
+    # all three are filtered with .like() in list_traces()
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     method: Mapped[str] = mapped_column(String(20))
     path: Mapped[str] = mapped_column(String(2048))
-    query_string: Mapped[str] = mapped_column(Text, default="")
+
+    query_string: Mapped[str] = mapped_column(EncryptedText, default="")
     remote_addr: Mapped[str | None] = mapped_column(String(255))
     started_at: Mapped[datetime] = mapped_column()
     duration_ms: Mapped[float] = mapped_column(Float)
     status_code: Mapped[int | None] = mapped_column(Integer)
-    exception: Mapped[str | None] = mapped_column(Text)
+    exception: Mapped[str | None] = mapped_column(EncryptedText)
     event_count: Mapped[int] = mapped_column(Integer, default=0)
     truncated: Mapped[bool] = mapped_column(default=False)
 
@@ -45,7 +50,7 @@ class TraceEvent(Base):
     file: Mapped[str] = mapped_column(Text)
     line: Mapped[int] = mapped_column(Integer)
     ts_ms: Mapped[float] = mapped_column(Float)
-    data: Mapped[str] = mapped_column(Text)
+    data: Mapped[str] = mapped_column(EncryptedText)
 
     request: Mapped[Request] = relationship(
         back_populates="events",
