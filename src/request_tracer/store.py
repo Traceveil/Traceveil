@@ -6,35 +6,69 @@ from datetime import datetime
 from sqlalchemy import create_engine, delete, select
 from sqlalchemy.orm import Session
 
+from request_tracer.crypto import configure_encryption
 from request_tracer.models import Base, Request, TraceEvent
 
 
 class TraceStore:
     def __init__(
         self,
+        *,
         ignore_paths: list[str | None],
-        database_url: str = "sqlite:///traces.db",
+        trace_encryption_key: str,
+        sqlite_db_path: str = "traces.db",
         dev_mode: bool = False,
     ):
+        """
+        Initialize the trace storage engine and configure trace data protection.
+
+        Traceveil requires an encryption key to protect sensitive trace data at rest.
+        Encrypted fields include request query strings, remote addresses, exceptions,
+        and captured trace event data.
+
+        The encryption key must be a 32-byte, URL-safe base64-encoded Fernet key.
+
+        Instructions to generate `trace_encryption_key`:
+            Generate a Fernet key with:
+
+                python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+
+        Args:
+            trace_encryption_key:
+                A Fernet encryption key used to encrypt sensitive trace data at rest.
+                This value is required.
+
+            ignore_paths:
+                List of URL patterns to exclude from tracing, for example
+                `/docs` and `/redoc`.
+
+            sqlite_db_path:
+                SQLite Database file path.
+
+            dev_mode:
+                Enables Traceveil when True. Traceveil is primarily intended for
+                development and debugging. Set this to False to disable trace
+                collection.
+
+        """
         self.dev_mode = dev_mode
         if self.dev_mode:
+            self.db_path = sqlite_db_path
+            db_str = f"sqlite:///{sqlite_db_path}"
+
             self.ignore_paths = ignore_paths or []
             self.engine = create_engine(
-                database_url,
+                db_str,
                 connect_args={"check_same_thread": False}
-                if database_url.startswith("sqlite")
+                if db_str.startswith("sqlite")
                 else {},
             )
-
+            configure_encryption(trace_encryption_key)
             Base.metadata.create_all(self.engine)
 
     def save(self, meta: dict, buf) -> None:
 
-        if (
-            meta["path"].startswith("/api/traces")
-            or meta["path"] == "/trace-ui"
-            or meta["path"] in self.ignore_paths
-        ):
+        if meta["path"] in self.ignore_paths:
             return
 
         with Session(self.engine) as session:

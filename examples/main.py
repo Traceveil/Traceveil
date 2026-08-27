@@ -3,15 +3,24 @@ import os
 
 from app.api.complex import router as complex_api_router
 from app.api.sensitive import router as secrets_api_router
+from config import get_settings
 from fastapi import FastAPI, HTTPException
 
 from request_tracer import TraceStore, install_fastapi
 
+settings = get_settings()
+
 app = FastAPI()
 
 store = TraceStore(
-    ignore_paths=[app.docs_url, app.openapi_url, app.redoc_url],
-    dev_mode=True,
+    ignore_paths=[
+        app.docs_url,
+        app.openapi_url,
+        app.redoc_url,
+        app.swagger_ui_oauth2_redirect_url,
+    ],
+    dev_mode=settings.is_dev,
+    trace_encryption_key=settings.trace_encryption_key,
 )
 
 # sample=lambda scope: True traces every request. In real use, gate this, e.g.:
