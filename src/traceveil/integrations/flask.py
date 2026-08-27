@@ -8,9 +8,9 @@ from datetime import UTC, datetime
 
 from flask import Flask
 
-from request_tracer.context import RequestBuffer, current_buffer
-from request_tracer.store import TraceStore
-from request_tracer.tracer import RequestTracer
+from traceveil.context import RequestBuffer, current_buffer
+from traceveil.store import TraceStore
+from traceveil.tracer import RequestTracer
 
 
 def install_flask(
