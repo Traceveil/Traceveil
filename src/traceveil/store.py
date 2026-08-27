@@ -6,8 +6,8 @@ from datetime import datetime
 from sqlalchemy import create_engine, delete, select
 from sqlalchemy.orm import Session
 
-from request_tracer.crypto import configure_encryption
-from request_tracer.models import Base, Request, TraceEvent
+from traceveil.crypto import configure_encryption
+from traceveil.models import Base, Request, TraceEvent
 
 
 class TraceStore:

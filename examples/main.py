@@ -6,7 +6,7 @@ from app.api.sensitive import router as secrets_api_router
 from config import get_settings
 from fastapi import FastAPI, HTTPException
 
-from request_tracer import TraceStore, install_fastapi
+from traceveil import TraceStore, install_fastapi
 
 settings = get_settings()
 

@@ -1,7 +1,7 @@
 [project]
-name = "request-tracer"
+name = "traceveil"
 version = "0.1.0"
-description = "Add your description here"
+description = "Secure request tracing and sensitive data protection for Python applications."
 readme = "README.md"
 authors = [
     { name = "Nafees", email = "nmadni82@gmail.com" }

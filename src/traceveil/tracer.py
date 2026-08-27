@@ -8,8 +8,8 @@ import threading
 import time
 import types
 
-from request_tracer.context import current_buffer
-from request_tracer.crypto import (
+from traceveil.context import current_buffer
+from traceveil.crypto import (
     _REDACTED,
     _redact_value,
     is_sensitive_name,

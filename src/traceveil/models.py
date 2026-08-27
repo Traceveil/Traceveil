@@ -5,7 +5,7 @@ from datetime import datetime
 from sqlalchemy import Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
-from request_tracer.crypto import EncryptedText
+from traceveil.crypto import EncryptedText
 
 
 class Base(DeclarativeBase):

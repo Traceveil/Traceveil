@@ -1,18 +1,18 @@
 from __future__ import annotations
 
-import os
 import time
 import uuid
 from datetime import datetime
+from pathlib import Path
 
 from fastapi import APIRouter, FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
-from request_tracer.context import RequestBuffer, current_buffer
-from request_tracer.models import Request
-from request_tracer.store import TraceStore
-from request_tracer.tracer import RequestTracer
+from traceveil.context import RequestBuffer, current_buffer
+from traceveil.models import Request
+from traceveil.store import TraceStore
+from traceveil.tracer import RequestTracer
 
 
 class ASGITracingMiddleware:
@@ -110,25 +110,25 @@ def install_fastapi(
         max_events=max_events,
     )
 
-    current_dir = os.path.dirname(os.path.abspath(__file__))
-    html_path = os.path.join(current_dir, "trace_ui", "index.html")
+    PROJECT_ROOT = Path(__file__).resolve().parents[1]
+    html_path = PROJECT_ROOT / "ui" / "index.html"
 
     schema_status = False
     reserved_path = "/api/traces"
 
     router = create_trace_router(store, path=reserved_path, schema_status=schema_status)
 
-    @app.get("/trace-ui", include_in_schema=schema_status)
+    @app.get("/traces", include_in_schema=schema_status)
     async def trace_ui():
         return FileResponse(html_path)
 
     print(
         "\n"
         "\033[1;36m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m\n"
-        "\033[1;36m  🔍 Request Tracer\033[0m\n"
+        "\033[1;36m  🔍 Traceveil\033[0m\n"
         "\033[1;36m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m\n"
         f"\033[1;33m  Trace APIs      \033[0m {reserved_path}/*\n"
-        f"\033[1;32m  Trace Viewer   \033[0m http://127.0.0.1:8000/trace-ui\n"
+        f"\033[1;32m  Trace UI   \033[0m http://127.0.0.1:8000/traces\n"
         f"\033[1;35m  OpenAPI Schema  \033[0m {schema_status}\n"
         "\033[1;36m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m\n"
     )
