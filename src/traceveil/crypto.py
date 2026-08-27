@@ -62,6 +62,13 @@ class EncryptedText(TypeDecorator):
     cache_ok = True
 
     def process_bind_param(self, value, dialect):
+        """
+        Encrypt a value before it is sent to the database.
+
+        `dialect` is required by SQLAlchemy's TypeDecorator interface.
+        It is intentionally unused because encryption is database-independent.
+        """
+
         if value is None:
             return None
 
@@ -71,6 +78,13 @@ class EncryptedText(TypeDecorator):
         return _fernet.encrypt(value.encode("utf-8")).decode("ascii")
 
     def process_result_value(self, value, dialect):
+        """
+        Decrypt a value after it is loaded from the database.
+
+        `dialect` is required by SQLAlchemy's TypeDecorator interface.
+        It is intentionally unused because decryption is database-independent.
+        """
+
         if value is None:
             return None
 
@@ -117,6 +131,8 @@ _REDACTED = "***REDACTED***"
 
 def is_sensitive_name(name: str) -> bool:
     lowered = name.lower()
+
+    # Return True if at least one sensitive keyword is found in the name, e.g., "password" in "user_password"  # True
     return any(part in lowered for part in _SENSITIVE_NAME_PARTS)
 
 
