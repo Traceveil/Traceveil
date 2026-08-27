@@ -3,7 +3,6 @@ from fastapi import APIRouter
 router = APIRouter()
 
 
-# Only ONE global value
 MAX_SUM = 50
 
 

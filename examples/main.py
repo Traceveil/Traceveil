@@ -1,7 +1,8 @@
 import asyncio
 import os
 
-from api_complex import router as complex_api_router
+from app.api.complex import router as complex_api_router
+from app.api.sensitive import router as secrets_api_router
 from fastapi import FastAPI, HTTPException
 
 from request_tracer import TraceStore, install_fastapi
@@ -21,8 +22,6 @@ install_fastapi(
 
 
 USERS = {1: {"name": "Ada", "member": True}, 2: {"name": "Grace", "member": False}}
-A = 1029
-B = 100
 
 
 def calculate_discount(price, is_member):
@@ -38,14 +37,12 @@ def calculate_discount(price, is_member):
 
 async def load_user(user_id):
     # simulate an async DB call
-    await asyncio.sleep(1)
+    await asyncio.sleep(0.01)
     return USERS.get(user_id)
 
 
 @app.get("/checkout")
 async def checkout(user_id: int = 1, price: float = 100):
-    global A, B
-    A = 10
     user = await load_user(user_id)
     if user is None:
         raise HTTPException(status_code=404, detail="user not found")
@@ -73,4 +70,5 @@ async def slow_checkout(user_id: int = 1, price: float = 100, delay: float = 0.0
     return {"user": user["name"], "final_price": final_price, "delay": delay}
 
 
-app.include_router(complex_api_router)
+app.include_router(secrets_api_router, tags=["Secret checks"])
+app.include_router(complex_api_router, tags=["Nested events (conditions, loops)"])

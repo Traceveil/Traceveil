@@ -1,23 +1,104 @@
 from __future__ import annotations
 
 import os
+import time
+import uuid
+from datetime import datetime
 
 from fastapi import APIRouter, FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
-from request_tracer.middleware import ASGITracingMiddleware
+from request_tracer.context import RequestBuffer, current_buffer
 from request_tracer.models import Request
 from request_tracer.store import TraceStore
 from request_tracer.tracer import RequestTracer
 
 
+class ASGITracingMiddleware:
+    """
+    Pure ASGI middleware (implements __call__(scope, receive, send) directly)
+    rather than Starlette's `@app.middleware("http")` / BaseHTTPMiddleware.
+    BaseHTTPMiddleware can run the downstream app in a separate anyio task to
+    support streaming, which complicates contextvar propagation. Calling
+    `self.app(...)` directly keeps everything in one task, so the per-request
+    buffer set via a contextvar is reliably visible to every coroutine the
+    request touches -- including when several requests are interleaved
+    concurrently on the same event-loop thread.
+    """
+
+    def __init__(
+        self,
+        app: FastAPI,
+        tracer: RequestTracer,
+        store: TraceStore,
+        sample: bool = lambda scope: True,
+    ):
+        self.app: FastAPI = app
+        self.tracer: RequestTracer = tracer
+        self.store: TraceStore = store
+        self.sample: any = sample
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or not self.sample(scope):
+            await self.app(scope, receive, send)
+            return
+
+        request_id = str(uuid.uuid4())
+        buf = RequestBuffer(request_id)
+        token = current_buffer.set(buf)
+        self.tracer.enable()
+
+        status_holder = {"code": None}
+        exc_repr = None
+        started_wall = datetime.now().isoformat()
+        start_perf = time.perf_counter()
+
+        async def send_wrapper(message):
+            if message["type"] == "http.response.start":
+                status_holder["code"] = message["status"]
+                headers = list(message.get("headers", []))
+                headers.append((b"x-trace-id", request_id.encode("ascii")))
+                message = {**message, "headers": headers}
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_wrapper)
+        except Exception as e:
+            exc_repr = f"{e.__class__.__name__}: {e}"
+            if status_holder["code"] is None:
+                # Starlette's ServerErrorMiddleware (outside this middleware)
+                # will convert this into a 500 response -- it doesn't route
+                # that response through our send_wrapper, so we record the
+                # status we know Starlette's default behavior will produce.
+                status_holder["code"] = 500  # type: ignore
+            raise
+        finally:
+            self.tracer.disable()
+            current_buffer.reset(token)
+            client = scope.get("client")
+            meta = {
+                "id": request_id,
+                "method": scope.get("method", ""),
+                "path": scope.get("path", ""),
+                "query_string": scope.get("query_string", b"").decode(
+                    "utf-8", "replace"
+                ),
+                "remote_addr": client[0] if client else None,
+                "started_at": started_wall,
+                "duration_ms": (time.perf_counter() - start_perf) * 1000,
+                "status_code": status_holder["code"],
+                "exception": exc_repr,
+            }
+            self.store.save(meta, buf)
+
+
 def install_fastapi(
     app: FastAPI,
     store: TraceStore,
-    trace_roots=None,
+    trace_roots: list[str] | None = None,
     capture_lines: bool = True,
-    sample=lambda scope: True,
+    sample: bool = lambda scope: True,
     max_events: int = 5000,
 ):
     if store.dev_mode == False:
