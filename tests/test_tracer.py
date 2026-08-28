@@ -11,10 +11,9 @@ from traceveil.context import RequestBuffer, current_buffer
 from traceveil.crypto import _REDACTED
 from traceveil.tracer import (
     RequestTracer,
-    _BranchIndex,
     _capture_locals,
     _capture_source,
-    _GlobalDeclIndex,
+    _FileIndex,
     _in_range,
     _safe_repr,
 )
@@ -38,10 +37,12 @@ def helper_for_capture_locals():
 
 def helper_for_global_capture(value, password="hidden"):
     local_value = value + 1
+
     if local_value > 2:
         result = GLOBAL_SETTING
     else:
         result = "low"
+
     return result, password
 
 
@@ -51,8 +52,10 @@ def helper_that_raises():
 
 def helper_with_many_lines():
     total = 0
+
     for number in range(3):
         total += number
+
     return total
 
 
@@ -74,24 +77,28 @@ def test_capture_source_redacts_sensitive_assignments_and_returns_plain_source(
     tmp_path: Path,
 ):
     source_path = tmp_path / "sample_source.py"
+
     source_path.write_text(
-        "password = 'hidden'\n"
-        "display_name = 'Ada'\n"
-        "if True:\n",
+        "password = 'hidden'\ndisplay_name = 'Ada'\nif True:\n",
         encoding="utf-8",
     )
+
     linecache.clearcache()
 
     assert _capture_source(str(source_path), 1) == f"password = {_REDACTED}"
+
     assert _capture_source(str(source_path), 2) == "display_name = 'Ada'"
+
     assert _capture_source(str(source_path), 3) == "if True:"
+
     assert _capture_source(str(source_path), 99) == ""
 
 
-def test_branch_index_finds_true_false_ranges_and_ignores_missing_files(
+def test_file_index_finds_branches_and_caches_result(
     tmp_path: Path,
 ):
     source_path = tmp_path / "branches.py"
+
     source_path.write_text(
         "\n"
         "def choose(value):\n"
@@ -107,24 +114,53 @@ def test_branch_index_finds_true_false_ranges_and_ignores_missing_files(
         encoding="utf-8",
     )
 
-    index = _BranchIndex()
+    index = _FileIndex()
 
-    assert index.for_file(str(source_path))[3] == {
+    first = index.for_file(str(source_path))
+    second = index.for_file(str(source_path))
+
+    assert first is second
+
+    assert first.branches[3] == {
         "true": (4, 4),
         "false": (6, 6),
     }
-    assert index.for_file(str(source_path))[8] == {
+
+    assert first.branches[8] == {
         "true": (9, 9),
         "false": None,
     }
-    assert index.for_file(str(source_path)) is index.for_file(str(source_path))
-    assert index.for_file(str(tmp_path / "missing.py")) == {}
 
 
-def test_global_decl_index_tracks_function_scope_without_nested_leaks(
+def test_file_index_finds_return_lines(
+    tmp_path: Path,
+):
+    source_path = tmp_path / "returns.py"
+
+    source_path.write_text(
+        "def simple():\n"
+        "    value = 1\n"
+        "    return value\n"
+        "\n"
+        "def multiline():\n"
+        "    value = 1\n"
+        "    return SomeResponse(\n"
+        "        value=value,\n"
+        "    )\n",
+        encoding="utf-8",
+    )
+
+    index = _FileIndex()
+    data = index.for_file(str(source_path))
+
+    assert data.return_lines == {3, 7}
+
+
+def test_file_index_tracks_global_declarations_without_nested_leaks(
     tmp_path: Path,
 ):
     source_path = tmp_path / "globals.py"
+
     source_path.write_text(
         "def outer():\n"
         "    global SHARED\n"
@@ -139,12 +175,27 @@ def test_global_decl_index_tracks_function_scope_without_nested_leaks(
         encoding="utf-8",
     )
 
-    index = _GlobalDeclIndex()
+    index = _FileIndex()
+    data = index.for_file(str(source_path))
 
-    assert index.declared_for(str(source_path), 1) == frozenset({"SHARED"})
-    assert index.declared_for(str(source_path), 8) == frozenset({"ASYNC_SHARED"})
-    assert "INNER_ONLY" not in index.declared_for(str(source_path), 1)
-    assert index.declared_for(str(source_path), 99) == frozenset()
+    assert data.global_declarations[1] == frozenset({"SHARED"})
+    assert data.global_declarations[8] == frozenset({"ASYNC_SHARED"})
+
+    assert "INNER_ONLY" not in data.global_declarations[1]
+
+    assert data.global_declarations.get(99, frozenset()) == frozenset()
+
+
+def test_file_index_returns_empty_data_for_missing_file(
+    tmp_path: Path,
+):
+    index = _FileIndex()
+
+    data = index.for_file(str(tmp_path / "missing.py"))
+
+    assert data.branches == {}
+    assert data.return_lines == set()
+    assert data.global_declarations == {}
 
 
 def test_in_range_handles_present_and_missing_ranges():
@@ -155,10 +206,12 @@ def test_in_range_handles_present_and_missing_ranges():
 
 def test_request_tracer_records_calls_lines_branches_returns_and_redacts_args():
     tracer = RequestTracer([Path(__file__).parent], max_events=100)
+
     buffer = RequestBuffer("req-1")
     token = current_buffer.set(buffer)
 
     tracer.enable()
+
     try:
         assert helper_for_global_capture(2, password="secret") == (
             GLOBAL_SETTING,
@@ -168,32 +221,41 @@ def test_request_tracer_records_calls_lines_branches_returns_and_redacts_args():
         tracer.disable()
         current_buffer.reset(token)
 
-    events = [event for event in buffer.events if event["func"] == "helper_for_global_capture"]
+    events = [
+        event for event in buffer.events if event["func"] == "helper_for_global_capture"
+    ]
+
     event_types = [event["type"] for event in events]
 
     assert event_types[0] == "call"
     assert "line" in event_types
     assert "branch" in event_types
     assert event_types[-1] == "return"
+
     assert events[0]["data"]["args"] == {
         "value": "2",
         "password": _REDACTED,
     }
+
     assert any(
         event["type"] == "branch" and event["data"]["result"] == "true"
         for event in events
     )
-    assert events[-1]["data"]["return_value"] == f"('{GLOBAL_SETTING}', 'secret')"
+
+    assert events[-1]["data"]["return_value"] == (f"('{GLOBAL_SETTING}', 'secret')")
+
     assert all(event["seq"] > 0 for event in events)
     assert all(math.isfinite(event["ts_ms"]) for event in events)
 
 
 def test_request_tracer_records_exception_events_and_clears_trace():
     tracer = RequestTracer([Path(__file__).parent], max_events=100)
+
     buffer = RequestBuffer("req-1")
     token = current_buffer.set(buffer)
 
     tracer.enable()
+
     try:
         with pytest.raises(RuntimeError, match="boom"):
             helper_that_raises()
@@ -204,10 +266,11 @@ def test_request_tracer_records_exception_events_and_clears_trace():
     exception_events = [
         event
         for event in buffer.events
-        if event["func"] == "helper_that_raises" and event["type"] == "exception"
+        if (event["func"] == "helper_that_raises" and event["type"] == "exception")
     ]
 
     assert exception_events
+
     assert exception_events[0]["data"] == {
         "exc_type": "RuntimeError",
         "exc_value": "RuntimeError('boom')",
@@ -216,10 +279,12 @@ def test_request_tracer_records_exception_events_and_clears_trace():
 
 def test_request_tracer_stops_when_event_cap_is_reached():
     tracer = RequestTracer([Path(__file__).parent], max_events=1)
+
     buffer = RequestBuffer("req-1")
     token = current_buffer.set(buffer)
 
     tracer.enable()
+
     try:
         assert helper_with_many_lines() == 3
     finally:
