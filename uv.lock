@@ -1028,6 +1028,7 @@ name = "traceveil"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "cryptography" },
     { name = "fastapi" },
     { name = "flask" },
     { name = "sqlalchemy" },
@@ -1042,6 +1043,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "cryptography", specifier = ">=50.0.1" },
     { name = "fastapi", specifier = ">=0.141.1" },
     { name = "flask", specifier = ">=3.1.3" },
     { name = "sqlalchemy", specifier = ">=2.0.52" },
