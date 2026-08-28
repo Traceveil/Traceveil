@@ -1,0 +1,63 @@
+# Traceveil compared with existing tools
+
+Traceveil sits between application observability, Python execution tracing, and debugging. It is designed for local development and captures what happened inside a specific web request—not only whether the request was slow or which service handled it.
+
+## Comparison
+
+| Existing tool or category             | What it provides                                                                                                                                          | How Traceveil differs                                                                                                                                               |
+| ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **OpenTelemetry**                     | A vendor-neutral standard for traces, metrics, and logs. It records distributed spans, attributes, errors, and service dependencies.                      | Traceveil focuses on Python execution inside a request, including individual lines, calls, returns, branches, locals, and globals.                                  |
+| **Honeycomb and Datadog**             | Hosted observability platforms for searching telemetry, monitoring services, creating dashboards, and detecting production issues.                        | Traceveil stores traces locally in encrypted SQLite and is intended for inspecting application behavior during development.                                         |
+| **Pydantic Logfire**                  | Observability for Python and FastAPI applications, including request timing, validation, database activity, logs, and OpenTelemetry-compatible telemetry. | Traceveil provides lower-level execution events and captured program state rather than primarily application and service telemetry.                                 |
+| **VizTracer**                         | A Python execution profiler that records function activity and generates timelines and visualizations for performance analysis.                           | Traceveil scopes execution data to web requests and provides request middleware, trace storage, redaction, and trace inspection APIs.                               |
+| **PyTrace and time-travel debuggers** | Debugging and replay workflows that let developers inspect previous program states and understand how variables changed over time.                        | Traceveil is request-oriented and integrates with FastAPI and Flask instead of acting as a general-purpose debugger or replay environment.                          |
+| **snoop and PySnooper**               | Developer-friendly output showing executed lines, function calls, and local variables, usually through decorators or explicit instrumentation.            | Traceveil enables tracing at the request boundary and persists structured events for later inspection instead of printing debugging output from selected functions. |
+| **bottrace**                          | Structured tracing built around Python's `sys.settrace`, with a command-line-oriented debugging workflow.                                                 | Traceveil adds web framework middleware, request context, encrypted SQLite persistence, redaction, and trace access APIs.                                           |
+
+## What Traceveil provides
+
+### Request-scoped execution tracing
+
+Traceveil associates captured execution with an individual HTTP request. This makes it possible to answer questions such as:
+
+- Which functions ran for this request?
+- Which branches were taken?
+- Where was an exception raised?
+- What values did local variables have at a specific point?
+- What code executed before and after an awaited operation?
+
+### Python-level detail
+
+Rather than recording only spans or function durations, Traceveil can capture:
+
+- Function calls and returns
+- Executed source lines
+- Branch decisions
+- Exceptions and their locations
+- Local and global variables
+- Async execution across suspension points
+
+### Local and privacy-conscious storage
+
+Trace data is stored locally in SQLite. Sensitive values can be redacted, and trace storage can be encrypted. This is useful when request details should remain within the development environment instead of being sent to a hosted observability service.
+
+### Framework integration
+
+Traceveil is designed to be installed at the web application boundary:
+
+- FastAPI middleware integration
+- Flask middleware integration
+- Request-aware trace lifecycle
+- Configurable ignored paths
+- Sampling controls for limiting captured requests
+
+## When to use each approach
+
+- Use **OpenTelemetry or hosted observability platforms** for production monitoring, distributed tracing, dashboards, and service-level alerting.
+- Use **Pydantic Logfire** for FastAPI and Python application observability with minimal setup.
+- Use **VizTracer** for broad profiling and execution visualization.
+- Use **time-travel debuggers** when replaying program state is the primary requirement.
+- Use **snoop or PySnooper** for quick, targeted debugging of individual functions.
+- Use **Traceveil** when you need to inspect Python execution and program state for a particular FastAPI or Flask request, with local encrypted persistence and request-level context.
+
+Traceveil is not intended to replace production observability platforms or full debuggers. Its purpose is to make the internal execution of a web request inspectable while keeping the captured data local and under the developer's control.
