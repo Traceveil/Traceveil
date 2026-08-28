@@ -164,7 +164,7 @@ def test_trace_router_returns_404_for_missing_trace(tmp_path: Path):
     response = client.get("/api/traces/missing")
 
     assert response.status_code == 404
-    assert response.json()["detail"] == "trace not found"
+    assert response.json()["detail"] == "Trace not found"
 
 
 def test_asgi_tracing_middleware_records_successful_http_requests():

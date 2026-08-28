@@ -28,7 +28,6 @@ install_fastapi(
         app.swagger_ui_oauth2_redirect_url,
     ],
     trace_roots=[os.path.dirname(__file__)],
-    sample=lambda scope: True,
 )
 
 
