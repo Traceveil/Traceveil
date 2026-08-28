@@ -22,7 +22,7 @@ _SELF_FILE = os.path.abspath(__file__)
 def _safe_repr(value, max_len: int = 200) -> str:
     try:
         result = repr(_redact_value(value))
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         result = f"<unrepr-able: {exc.__class__.__name__}>"
 
     if len(result) > max_len:
@@ -107,7 +107,7 @@ def _capture_source(filename: str, lineno: int) -> str:
 
         return source
 
-    except Exception:
+    except Exception:  # noqa: BLE001
         return ""
 
 

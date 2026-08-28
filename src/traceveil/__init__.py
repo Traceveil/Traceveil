@@ -1,5 +1,3 @@
-from traceveil.core import Traceveil
-from traceveil.decorator import trace
 from traceveil.integrations.fastapi import ASGITracingMiddleware, install_fastapi
 from traceveil.integrations.flask import install_flask
 from traceveil.models import Base, Request, TraceEvent
@@ -13,8 +11,6 @@ __all__ = [
     "RequestTracer",
     "TraceEvent",
     "TraceStore",
-    "Traceveil",
     "install_fastapi",
     "install_flask",
-    "trace",
 ]

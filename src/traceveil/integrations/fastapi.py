@@ -71,7 +71,8 @@ class ASGITracingMiddleware:
 
         status_holder = {"code": None}
         exc_repr = None
-        started_wall = datetime.now().isoformat()
+        started_wall = datetime.now().astimezone().isoformat()
+
         start_perf = time.perf_counter()
 
         async def send_wrapper(message):
@@ -87,6 +88,7 @@ class ASGITracingMiddleware:
 
         try:
             await self.app(scope, receive, send_wrapper)
+
         except Exception as e:
             exc_repr = f"{e.__class__.__name__}: {e}"
 
