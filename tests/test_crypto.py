@@ -1,0 +1,132 @@
+from __future__ import annotations
+
+import pytest
+from cryptography.fernet import Fernet
+from pydantic import BaseModel
+
+from traceveil import crypto
+from traceveil.crypto import (
+    _REDACTED,
+    EncryptedText,
+    _redact_value,
+    configure_encryption,
+    is_sensitive_name,
+    redact_repr,
+)
+
+KEY_ONE = Fernet.generate_key().decode()
+KEY_TWO = Fernet.generate_key().decode()
+
+
+@pytest.fixture(autouse=True)
+def reset_encryption(monkeypatch):
+    monkeypatch.setattr(crypto, "_fernet", None)
+
+
+def test_configure_encryption_rejects_missing_empty_and_invalid_keys():
+    with pytest.raises(ValueError, match="required"):
+        configure_encryption("")
+
+    with pytest.raises(ValueError, match="cannot be empty"):
+        configure_encryption(" , ")
+
+    with pytest.raises(ValueError, match="Invalid trace_encryption_key at position 2"):
+        configure_encryption(f"{KEY_ONE},not-a-fernet-key")
+
+
+def test_encrypted_text_requires_configured_encryption():
+    encrypted = EncryptedText()
+
+    # The value is intentionally not decrypted because encryption is not configured.
+    with pytest.raises(RuntimeError, match="Trace encryption has not been configured."):
+        encrypted.process_bind_param("secret", None)
+
+    with pytest.raises(RuntimeError, match="Trace encryption has not been configured."):
+        encrypted.process_result_value("gAAAA", None)
+
+
+def test_encrypted_text_encrypts_decrypts_and_preserves_none():
+    encrypted = EncryptedText()
+    configure_encryption(KEY_ONE)
+
+    stored = encrypted.process_bind_param("plain text", None)
+
+    assert stored != "plain text"
+
+    # Fernet tokens use a versioned format that Base64URL-encodes with the "gAAAA" prefix.
+    assert stored.startswith("gAAAA")
+
+    assert encrypted.process_result_value(stored, None) == "plain text"
+
+    assert encrypted.process_bind_param(None, None) is None
+    assert encrypted.process_result_value(None, None) is None
+
+
+def test_encrypted_text_raises_clear_error_for_wrong_key():
+    configure_encryption(KEY_ONE)
+    encrypted = EncryptedText()
+
+    stored = encrypted.process_bind_param("plain text", None)
+
+    configure_encryption(KEY_TWO)
+
+    with pytest.raises(ValueError, match="Unable to decrypt trace data"):
+        encrypted.process_result_value(stored, None)
+
+
+def test_configure_encryption_supports_key_rotation_with_multiple_keys():
+    configure_encryption(KEY_TWO)
+    encrypted = EncryptedText()
+
+    old_token = encrypted.process_bind_param("from old key", None)
+
+    configure_encryption(f"{KEY_ONE},{KEY_TWO}")
+
+    assert encrypted.process_result_value(old_token, None) == "from old key"
+
+    new_token = encrypted.process_bind_param("from new key", None)
+
+    configure_encryption(KEY_ONE)
+    assert encrypted.process_result_value(new_token, None) == "from new key"
+
+
+def test_sensitive_name_detection_and_repr_redaction():
+    assert is_sensitive_name("api_token")
+    assert is_sensitive_name("Authorization")
+    assert not is_sensitive_name("display_name")
+
+    assert redact_repr("password", "'secret'") == _REDACTED
+    assert redact_repr("display_name", "'Ada'") == "'Ada'"
+
+
+def test_redact_value_recurses_through_supported_containers():
+    value = {
+        "username": "ada",
+        "password": "hidden",
+        "nested": [{"api_key": "abc"}, ("visible", {"secret_note": "nope"})],
+        "set_value": {"ok", "public"},
+    }
+
+    redacted = _redact_value(value)
+
+    assert redacted["username"] == "ada"
+    assert redacted["password"] == _REDACTED
+    assert redacted["nested"][0]["api_key"] == _REDACTED
+    assert redacted["nested"][1][1]["secret_note"] == _REDACTED
+    assert redacted["set_value"] == {"ok", "public"}
+
+
+def test_redact_value_supports_pydantic_models():
+
+    class Credentials(BaseModel):
+        username: str
+        api_token: str
+
+    redacted = _redact_value(
+        Credentials(username="ada", api_token="abc"),
+    )
+
+    assert redacted == {
+        "username": "ada",
+        "api_token": _REDACTED,
+    }

@@ -33,7 +33,6 @@ class LoginResponse(BaseModel):
 
 @router.post("/pydantic/login", response_model=LoginResponse)
 async def pydantic_login(request: LoginRequest):
-    global _SECRET_STR
     username = request.username
 
     return LoginResponse(
@@ -47,7 +46,6 @@ async def pydantic_login(request: LoginRequest):
 
 @router.post("/plain/login")
 async def plain_login(username: str = "_user", password: str = "super_secret"):
-    global _EXTRA_DETAILS
 
     return {
         "username": username,
@@ -58,7 +56,6 @@ async def plain_login(username: str = "_user", password: str = "super_secret"):
 
 @router.post("/json/login")
 async def json_login(username: str = "_user", password: str = "super_secret"):
-    global _EXTRA_DETAILS
 
     return JSONResponse(
         content={

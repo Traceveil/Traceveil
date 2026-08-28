@@ -3,7 +3,10 @@ from __future__ import annotations
 import time
 from contextvars import ContextVar
 
-current_buffer: ContextVar = ContextVar("current_buffer", default=None)
+current_buffer: ContextVar = ContextVar(
+    "current_buffer",
+    default=None,
+)
 
 
 class RequestBuffer:

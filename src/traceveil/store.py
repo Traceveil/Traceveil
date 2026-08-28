@@ -14,7 +14,6 @@ class TraceStore:
     def __init__(
         self,
         *,
-        ignore_paths: list[str | None],
         trace_encryption_key: str,
         sqlite_db_path: str = "traces.db",
         dev_mode: bool = False,
@@ -38,10 +37,6 @@ class TraceStore:
                 A Fernet encryption key used to encrypt sensitive trace data at rest.
                 This value is required.
 
-            ignore_paths:
-                List of URL patterns to exclude from tracing, for example
-                `/docs` and `/redoc`.
-
             sqlite_db_path:
                 SQLite Database file path.
 
@@ -56,7 +51,6 @@ class TraceStore:
             self.db_path = sqlite_db_path
             db_str = f"sqlite:///{sqlite_db_path}"
 
-            self.ignore_paths = ignore_paths or []
             self.engine = create_engine(
                 db_str,
                 connect_args={"check_same_thread": False}
@@ -67,9 +61,6 @@ class TraceStore:
             Base.metadata.create_all(self.engine)
 
     def save(self, meta: dict, buf) -> None:
-
-        if meta["path"] in self.ignore_paths:
-            return
 
         with Session(self.engine) as session:
             request = Request(
@@ -104,7 +95,7 @@ class TraceStore:
 
             session.commit()
 
-    def get_requests(self, limit: int = 100) -> list[Request]:
+    def get_requests(self, limit: int = 100) -> list[Request | None]:
         with Session(self.engine) as session:
             statement = select(Request).order_by(Request.started_at.desc()).limit(limit)
 
@@ -140,7 +131,7 @@ class TraceStore:
     def delete_all(self) -> int:
         """Delete all requests and all trace events."""
         with Session(self.engine) as session:
-            event_count = session.query(TraceEvent).delete(synchronize_session=False)
+            session.query(TraceEvent).delete(synchronize_session=False)
 
             request_count = session.query(Request).delete(synchronize_session=False)
 

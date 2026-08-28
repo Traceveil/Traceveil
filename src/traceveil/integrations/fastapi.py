@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import time
 import uuid
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
@@ -17,14 +18,21 @@ from traceveil.tracer import RequestTracer
 
 class ASGITracingMiddleware:
     """
-    Pure ASGI middleware (implements __call__(scope, receive, send) directly)
-    rather than Starlette's `@app.middleware("http")` / BaseHTTPMiddleware.
-    BaseHTTPMiddleware can run the downstream app in a separate anyio task to
-    support streaming, which complicates contextvar propagation. Calling
-    `self.app(...)` directly keeps everything in one task, so the per-request
-    buffer set via a contextvar is reliably visible to every coroutine the
-    request touches -- including when several requests are interleaved
-    concurrently on the same event-loop thread.
+    Capture and persist request-level execution traces using pure ASGI middleware.
+
+    The middleware stores a per-request :class:`RequestBuffer` in a context
+    variable so tracing data can be collected throughout the request lifecycle.
+
+    Pure ASGI middleware is used instead of Starlette's ``BaseHTTPMiddleware``
+    to avoid introducing an additional task boundary that can complicate
+    context-variable propagation. Calling the downstream ASGI application
+    directly keeps the request execution in the same task and ensures the
+    request-specific tracing buffer remains available to coroutines executed
+    during the request.
+
+    Requests can be filtered using the ``sample`` callback. Non-sampled
+    requests are passed directly to the downstream application without
+    tracing.
     """
 
     def __init__(
@@ -32,14 +40,26 @@ class ASGITracingMiddleware:
         app: FastAPI,
         tracer: RequestTracer,
         store: TraceStore,
-        sample: bool = lambda scope: True,
+        sample: Callable[[dict], bool] = lambda scope: True,
     ):
-        self.app: FastAPI = app
-        self.tracer: RequestTracer = tracer
-        self.store: TraceStore = store
-        self.sample: any = sample
+        """
+        Initialize the tracing middleware.
+
+        Args:
+            app: The downstream FastAPI application.
+            tracer: Tracer responsible for collecting execution events.
+            store: Trace store used to persist captured request traces.
+            sample: Callback that determines whether a request should be
+                traced. It receives the ASGI scope and should return ``True``
+                to enable tracing for that request.
+        """
+        self.app = app
+        self.tracer = tracer
+        self.store = store
+        self.sample = sample
 
     async def __call__(self, scope, receive, send):
+        """Trace an HTTP request and persist its execution data."""
         if scope["type"] != "http" or not self.sample(scope):
             await self.app(scope, receive, send)
             return
@@ -57,32 +77,38 @@ class ASGITracingMiddleware:
         async def send_wrapper(message):
             if message["type"] == "http.response.start":
                 status_holder["code"] = message["status"]
+
                 headers = list(message.get("headers", []))
                 headers.append((b"x-trace-id", request_id.encode("ascii")))
+
                 message = {**message, "headers": headers}
+
             await send(message)
 
         try:
             await self.app(scope, receive, send_wrapper)
         except Exception as e:
             exc_repr = f"{e.__class__.__name__}: {e}"
+
             if status_holder["code"] is None:
-                # Starlette's ServerErrorMiddleware (outside this middleware)
-                # will convert this into a 500 response -- it doesn't route
-                # that response through our send_wrapper, so we record the
-                # status we know Starlette's default behavior will produce.
-                status_holder["code"] = 500  # type: ignore
+                # ServerErrorMiddleware outside this middleware will convert
+                # the exception into a 500 response, which does not pass
+                # through our send_wrapper.
+                status_holder["code"] = 500
             raise
         finally:
             self.tracer.disable()
             current_buffer.reset(token)
+
             client = scope.get("client")
+
             meta = {
                 "id": request_id,
                 "method": scope.get("method", ""),
                 "path": scope.get("path", ""),
                 "query_string": scope.get("query_string", b"").decode(
-                    "utf-8", "replace"
+                    "utf-8",
+                    "replace",
                 ),
                 "remote_addr": client[0] if client else None,
                 "started_at": started_wall,
@@ -90,19 +116,82 @@ class ASGITracingMiddleware:
                 "status_code": status_holder["code"],
                 "exception": exc_repr,
             }
+
             self.store.save(meta, buf)
 
 
 def install_fastapi(
     app: FastAPI,
     store: TraceStore,
+    *,
+    ignore_paths: list[str] | None = None,
     trace_roots: list[str] | None = None,
     capture_lines: bool = True,
-    sample: bool = lambda scope: True,
+    sample: Callable[[dict], bool] = lambda scope: True,
     max_events: int = 5000,
-):
-    if store.dev_mode == False:
+) -> None:
+    """Enable Traceveil request tracing for a FastAPI application.
+
+    Traceveil adds a pure ASGI middleware that automatically traces sampled
+    HTTP requests and persists their execution events in the configured
+    trace store.
+
+    It also registers the Traceveil trace-management API and web dashboard
+    for inspecting, searching, and deleting captured traces.
+
+    Use ``ignore_paths`` to exclude specific application paths and ``sample``
+    to control which requests are traced.
+
+    Example:
+        ```python
+        from fastapi import FastAPI
+
+        from traceveil import TraceStore, install_fastapi
+
+        app = FastAPI()
+
+        store = TraceStore(
+            database_url="sqlite:///traceveil.db",
+            dev_mode=True,
+        )
+
+        install_fastapi(
+            app,
+            store,
+            ignore_paths=["/health", "/metrics"],
+            trace_roots=["."],
+            capture_lines=True,
+        )
+        ```
+
+        After installation, Traceveil automatically traces eligible HTTP
+        requests and exposes the trace dashboard at:
+
+        ``http://127.0.0.1:8000/traces``
+
+    Args:
+        app: FastAPI application to configure with Traceveil.
+        store: Trace store used to persist captured request traces.
+        ignore_paths: Request paths that should be excluded from tracing.
+        trace_roots: Source-code directories monitored by the tracer.
+        capture_lines: Whether source-code line execution events should be
+            captured.
+        sample: Callback that receives the ASGI scope and determines whether
+            the request should be traced.
+        max_events: Maximum number of trace events captured for a single
+            request.
+
+    Returns:
+        None. The provided FastAPI application is configured in place with
+        Traceveil middleware, trace-management endpoints, and the Traceveil
+        dashboard.
+    """
+
+    if not store.dev_mode:
         return
+
+    if ignore_paths is None:
+        ignore_paths = []
 
     tracer = RequestTracer(
         trace_roots or ["."],
@@ -110,50 +199,93 @@ def install_fastapi(
         max_events=max_events,
     )
 
-    PROJECT_ROOT = Path(__file__).resolve().parents[1]
-    html_path = PROJECT_ROOT / "ui" / "index.html"
+    project_root = Path(__file__).resolve().parents[1]
+    html_path = project_root / "ui" / "index.html"
 
-    schema_status = False
     reserved_path = "/api/traces"
+    ui_path = "/traces"
 
-    router = create_trace_router(store, path=reserved_path, schema_status=schema_status)
+    router = create_trace_router(store, path=reserved_path)
 
-    @app.get("/traces", include_in_schema=schema_status)
+    @app.get(
+        ui_path,
+        tags=["Traceveil UI"],
+        summary="Open the Traceveil dashboard",
+        description=(
+            "Serve the Traceveil web dashboard for browsing and inspecting "
+            "captured request traces."
+        ),
+    )
     async def trace_ui():
+        """Serve the Traceveil trace inspection dashboard."""
         return FileResponse(html_path)
+
+    app.include_router(router)
 
     print(
         "\n"
         "\033[1;36m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m\n"
         "\033[1;36m  🔍 Traceveil\033[0m\n"
         "\033[1;36m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m\n"
-        f"\033[1;33m  Trace APIs      \033[0m {reserved_path}/*\n"
-        f"\033[1;32m  Trace UI   \033[0m http://127.0.0.1:8000/traces\n"
-        f"\033[1;35m  OpenAPI Schema  \033[0m {schema_status}\n"
+        f"\033[1;33m  APIs      \033[0m {reserved_path}/*\n"
+        f"\033[1;32m  UI    \033[0m http://127.0.0.1:8000{ui_path}\n"
+        f"\033[1;31m  ⚠  Add to .gitignore: \033[0m {store.db_path}\n"
         "\033[1;36m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m\n"
     )
-    app.include_router(router)
+
+    # ASGITracingMiddleware wraps the WHOLE app, including the mounted
+    # trace_app (see note above -- mounting doesn't exempt it). Without an
+    # explicit exclusion here, every request to the trace viewer itself
+    # would generate a pointless trace about the trace viewer. Adjust this
+    # if your ASGITracingMiddleware's `sample` signature differs.
+
+    user_sample = sample
+
+    def sample_excluding_self(scope) -> bool:
+        # Exclude Traceveil's own paths and user-defined ignored paths.
+        path = scope.get("path", "")
+
+        if path.startswith(reserved_path) or path == ui_path or path in ignore_paths:
+            return False
+
+        return user_sample(scope)
 
     app.add_middleware(
         ASGITracingMiddleware,
         tracer=tracer,
         store=store,
-        sample=sample,
+        sample=sample_excluding_self,
     )
 
-    return tracer
+    return
 
 
-def create_trace_router(
-    store: TraceStore, path: str = "/api/traces", schema_status: bool = False
-) -> APIRouter:
-    router = APIRouter(prefix=path, tags=["traces"])
+def create_trace_router(store: TraceStore, path: str) -> APIRouter:
+    """
+    Create the Traceveil trace-management API router.
 
-    @router.get("", include_in_schema=schema_status)
-    def list_traces(
-        limit: int = 100,
-        q: str = "",
-    ):
+    Args:
+        store: Trace store used to retrieve and delete traces.
+        path: URL prefix under which trace endpoints are mounted.
+
+    Returns:
+        An :class:`APIRouter` containing endpoints for listing,
+        inspecting, and deleting traces.
+    """
+    router = APIRouter(prefix=path, tags=["Traceveil APIs"])
+
+    @router.get(
+        "/",
+        summary="List captured traces",
+        description=(
+            "Return captured request traces ordered by start time. "
+            "Results can be limited and filtered by request ID, HTTP method, "
+            "or request path."
+        ),
+    )
+    def list_traces(limit: int = 100, q: str = ""):
+        """Return a list of captured request traces."""
+
         limit = min(limit, 500)
 
         with Session(store.engine) as session:
@@ -187,25 +319,32 @@ def create_trace_router(
                 for request in requests
             ]
 
-    @router.delete("", include_in_schema=schema_status)
+    @router.delete(
+        "/",
+        summary="Delete all traces",
+        description="Delete all captured request traces from the Traceveil store.",
+    )
     def delete_all_traces():
+        """Delete all captured request traces."""
         count = store.delete_all()
 
-        return {
-            "deleted": True,
-            "count": count,
-        }
+        return {"deleted": True, "count": count}
 
-    @router.get("/{request_id}", include_in_schema=schema_status)
+    @router.get(
+        "/{request_id}",
+        summary="Get trace details",
+        description=(
+            "Return detailed information about a captured request, including "
+            "its execution events."
+        ),
+    )
     def trace_detail(request_id: str):
+        """Return detailed information for a captured request trace."""
         with Session(store.engine) as session:
             request = session.query(Request).filter(Request.id == request_id).first()
 
             if request is None:
-                raise HTTPException(
-                    status_code=404,
-                    detail="trace not found",
-                )
+                raise HTTPException(status_code=404, detail="Trace not found")
 
             events = [
                 {
@@ -237,19 +376,18 @@ def create_trace_router(
                 "events": events,
             }
 
-    @router.delete("/{request_id}", include_in_schema=schema_status)
+    @router.delete(
+        "/{request_id}",
+        summary="Delete a trace",
+        description="Delete a single captured request trace by its ID.",
+    )
     def delete_trace(request_id: str):
+        """Delete a captured request trace by ID."""
         deleted = store.delete_trace(request_id)
 
         if not deleted:
-            raise HTTPException(
-                status_code=404,
-                detail="Trace not found",
-            )
+            raise HTTPException(status_code=404, detail="Trace not found")
 
-        return {
-            "deleted": True,
-            "request_id": request_id,
-        }
+        return {"deleted": True, "request_id": request_id}
 
     return router
