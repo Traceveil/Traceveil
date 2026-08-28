@@ -1,47 +1,124 @@
 ---
 title: "Quickstart"
-description: "Begin with a guide on the fastest path to a successful outcome"
+description: "Trace a FastAPI request and open the trace UI"
 ---
 
-Describe how someone begins using your product. What is the first thing they need to do? Are there any prerequisites?
-
-A quickstart should take someone from zero to using your product. They'll get a quick win and a sense of what they can accomplish.
+This guide shows the fastest path to tracing requests in a FastAPI app.
 
 ## Prerequisites
 
-Before you begin, you must have:
+Before you begin, you need:
 
-- Requirement one (for example, Node.js 18+, a free account, an API key)
-- Requirement two (for example, a compatible device, a compatible browser, a compatible operating system)
+- Python `3.14` or newer
+- A FastAPI application
+- A Fernet encryption key for trace data
 
-## Get started
+Generate a local development key:
 
-<Steps>
-  <Step title="Install">
-    Describe how to install your product or sign up.
+```bash
+python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
 
-    ```bash
-    npm install your-package
-    ```
-  </Step>
-  <Step title="Configure">
-    Describe any setup or configuration needed before first use.
+Set it in your shell:
 
-    ```bash
-    your-cli init
-    ```
-  </Step>
-  <Step title="Run it">
-    Show the first thing a user does to see it working.
+```bash
+export TRACE_ENCRYPTION_KEY="paste-your-generated-key"
+```
 
-    ```bash
-    your-cli start
-    ```
-  </Step>
-</Steps>
+## Install Traceveil
 
-<Tip>
-  Give people a way to get help. This could be a link to a support page, a chat with a customer support agent, or a forum for your product.
+Install the package in your application environment:
 
-  Example: Need help? Reach out to us at [support@yourcompany.com](mailto:support@yourcompany.com).
-</Tip>
+```bash
+pip install traceveil
+```
+
+For local development from this repository, install dependencies with:
+
+```bash
+uv sync --dev
+```
+
+## Add tracing to FastAPI
+
+Create a `TraceStore`, then install the FastAPI integration.
+
+```python
+import os
+
+from fastapi import FastAPI
+from traceveil import TraceStore, install_fastapi
+
+app = FastAPI()
+
+store = TraceStore(
+    ignore_paths=[
+        app.docs_url,
+        app.openapi_url,
+        app.redoc_url,
+        app.swagger_ui_oauth2_redirect_url,
+    ],
+    dev_mode=True,
+    trace_encryption_key=os.environ["TRACE_ENCRYPTION_KEY"],
+)
+
+install_fastapi(
+    app,
+    store,
+    trace_roots=[os.path.dirname(__file__)],
+    sample=lambda scope: True,
+)
+```
+
+`sample` controls which requests are traced. Use `lambda scope: True` during local development. Gate it for larger apps, for example by checking a request header.
+
+```python
+sample=lambda scope: dict(scope["headers"]).get(b"x-trace") == b"1"
+```
+
+## Run your app
+
+Start your FastAPI server:
+
+```bash
+uvicorn app:app --reload
+```
+
+Call one of your routes. Traceveil adds an `x-trace-id` response header to traced HTTP responses.
+
+Open the trace UI:
+
+```text
+http://127.0.0.1:8000/traces
+```
+
+The trace API is available under:
+
+```text
+/api/traces
+```
+
+## Query stored traces
+
+Traceveil stores traces in `traces.db` by default. You can provide a custom SQLite path:
+
+```python
+store = TraceStore(
+    ignore_paths=[],
+    dev_mode=True,
+    trace_encryption_key=os.environ["TRACE_ENCRYPTION_KEY"],
+    sqlite_db_path="local-traces.db",
+)
+```
+
+The trace API supports listing, filtering, reading details, and deleting traces:
+
+- `GET /api/traces`
+- `GET /api/traces?q=/checkout`
+- `GET /api/traces/{request_id}`
+- `DELETE /api/traces/{request_id}`
+- `DELETE /api/traces`
+
+<Warning>
+  Do not expose the trace UI or trace API publicly. Decryption happens when data is read through the application.
+</Warning>
