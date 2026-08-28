@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import time
 import uuid
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
@@ -40,6 +41,7 @@ class ASGITracingMiddleware:
         self.sample: any = sample
 
     async def __call__(self, scope, receive, send):
+
         if scope["type"] != "http" or not self.sample(scope):
             await self.app(scope, receive, send)
             return
@@ -96,13 +98,19 @@ class ASGITracingMiddleware:
 def install_fastapi(
     app: FastAPI,
     store: TraceStore,
+    *,
+    ignore_paths: list[str] | None = None,
     trace_roots: list[str] | None = None,
     capture_lines: bool = True,
-    sample: bool = lambda scope: True,
+    sample: Callable[[dict], bool] = lambda scope: True,
     max_events: int = 5000,
-):
-    if store.dev_mode == False:
+) -> None:
+
+    if not store.dev_mode:
         return
+
+    if ignore_paths is None:
+        ignore_paths = []
 
     tracer = RequestTracer(
         trace_roots or ["."],
@@ -115,41 +123,57 @@ def install_fastapi(
 
     schema_status = False
     reserved_path = "/api/traces"
+    ui_path = "/traces"
 
     router = create_trace_router(store, path=reserved_path, schema_status=schema_status)
 
-    @app.get("/traces", include_in_schema=schema_status)
+    @app.get(ui_path, include_in_schema=schema_status)
     async def trace_ui():
         return FileResponse(html_path)
+
+    app.include_router(router)
 
     print(
         "\n"
         "\033[1;36m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m\n"
         "\033[1;36m  🔍 Traceveil\033[0m\n"
         "\033[1;36m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m\n"
-        f"\033[1;33m  Trace APIs      \033[0m {reserved_path}/*\n"
-        f"\033[1;32m  Trace UI   \033[0m http://127.0.0.1:8000/traces\n"
-        f"\033[1;35m  OpenAPI Schema  \033[0m {schema_status}\n"
+        f"\033[1;33m  APIs      \033[0m {reserved_path}/*\n"
+        f"\033[1;32m  UI    \033[0m http://127.0.0.1:8000{ui_path}\n"
+        f"\033[1;31m  ⚠  Add to .gitignore: \033[0m {store.db_path}\n"
         "\033[1;36m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m\n"
     )
-    app.include_router(router)
+
+    # ASGITracingMiddleware wraps the WHOLE app, including the mounted
+    # trace_app (see note above -- mounting doesn't exempt it). Without an
+    # explicit exclusion here, every request to the trace viewer itself
+    # would generate a pointless trace about the trace viewer. Adjust this
+    # if your ASGITracingMiddleware's `sample` signature differs.
+
+    user_sample = sample
+
+    def sample_excluding_self(scope) -> bool:
+        # Exclude TraceVeil's own paths and user-defined ignored paths from tracing.
+
+        path = scope.get("path", "")
+        if path.startswith(reserved_path) or path == ui_path or path in ignore_paths:
+            return False
+        return user_sample(scope)
 
     app.add_middleware(
         ASGITracingMiddleware,
         tracer=tracer,
         store=store,
-        sample=sample,
+        sample=sample_excluding_self,
     )
-
-    return tracer
 
 
 def create_trace_router(
-    store: TraceStore, path: str = "/api/traces", schema_status: bool = False
+    store: TraceStore, path: str, schema_status: bool = False
 ) -> APIRouter:
     router = APIRouter(prefix=path, tags=["traces"])
 
-    @router.get("", include_in_schema=schema_status)
+    @router.get("/", include_in_schema=schema_status)
     def list_traces(
         limit: int = 100,
         q: str = "",
@@ -187,14 +211,10 @@ def create_trace_router(
                 for request in requests
             ]
 
-    @router.delete("", include_in_schema=schema_status)
+    @router.delete("/", include_in_schema=schema_status)
     def delete_all_traces():
         count = store.delete_all()
-
-        return {
-            "deleted": True,
-            "count": count,
-        }
+        return {"deleted": True, "count": count}
 
     @router.get("/{request_id}", include_in_schema=schema_status)
     def trace_detail(request_id: str):
@@ -202,10 +222,7 @@ def create_trace_router(
             request = session.query(Request).filter(Request.id == request_id).first()
 
             if request is None:
-                raise HTTPException(
-                    status_code=404,
-                    detail="trace not found",
-                )
+                raise HTTPException(status_code=404, detail="trace not found")
 
             events = [
                 {
@@ -240,16 +257,8 @@ def create_trace_router(
     @router.delete("/{request_id}", include_in_schema=schema_status)
     def delete_trace(request_id: str):
         deleted = store.delete_trace(request_id)
-
         if not deleted:
-            raise HTTPException(
-                status_code=404,
-                detail="Trace not found",
-            )
-
-        return {
-            "deleted": True,
-            "request_id": request_id,
-        }
+            raise HTTPException(status_code=404, detail="Trace not found")
+        return {"deleted": True, "request_id": request_id}
 
     return router

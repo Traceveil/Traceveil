@@ -1,7 +1,6 @@
 import asyncio
 import os
 
-from app.api.complex import router as complex_api_router
 from app.api.sensitive import router as secrets_api_router
 from config import get_settings
 from fastapi import FastAPI, HTTPException
@@ -13,12 +12,6 @@ settings = get_settings()
 app = FastAPI()
 
 store = TraceStore(
-    ignore_paths=[
-        app.docs_url,
-        app.openapi_url,
-        app.redoc_url,
-        app.swagger_ui_oauth2_redirect_url,
-    ],
     dev_mode=settings.is_dev,
     trace_encryption_key=settings.trace_encryption_key,
 )
@@ -26,7 +19,16 @@ store = TraceStore(
 # sample=lambda scope: True traces every request. In real use, gate this, e.g.:
 #   sample=lambda scope: dict(scope["headers"]).get(b"x-trace") == b"1"
 install_fastapi(
-    app, store, trace_roots=[os.path.dirname(__file__)], sample=lambda scope: True
+    app,
+    store,
+    ignore_paths=[
+        app.docs_url,
+        app.openapi_url,
+        app.redoc_url,
+        app.swagger_ui_oauth2_redirect_url,
+    ],
+    trace_roots=[os.path.dirname(__file__)],
+    sample=lambda scope: True,
 )
 
 
@@ -80,4 +82,3 @@ async def slow_checkout(user_id: int = 1, price: float = 100, delay: float = 0.0
 
 
 app.include_router(secrets_api_router, tags=["Secret checks"])
-app.include_router(complex_api_router, tags=["Nested events (conditions, loops)"])
