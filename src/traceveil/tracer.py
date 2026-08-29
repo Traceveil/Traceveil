@@ -112,20 +112,50 @@ def _capture_globals(frame, extra_names: frozenset = frozenset()) -> dict:
     return captured
 
 
-def _capture_source(filename: str, lineno: int) -> str:
-    """Return the source code for a traced line with sensitive assignments redacted.
+def _target_contains_sensitive_name(target: ast.AST) -> bool:
+    """Return whether an assignment target contains a sensitive name.
 
-    The source is read from Python's line cache. Assignments to variables
-    with sensitive names are replaced with the redaction marker so the
-    source itself does not expose credentials or other secrets.
+    Recursively inspects nested assignment targets such as tuple unpacking,
+    list unpacking, and attribute assignments.
+
+    Args:
+        target: AST assignment target to inspect.
+
+    Returns:
+        True when the target contains a sensitive variable or attribute name.
+    """
+    if isinstance(target, ast.Name):
+        return is_sensitive_name(target.id)
+
+    if isinstance(target, ast.Attribute):
+        return is_sensitive_name(target.attr)
+
+    if isinstance(target, (ast.Tuple, ast.List)):
+        return any(_target_contains_sensitive_name(element) for element in target.elts)
+
+    if isinstance(target, ast.Starred):
+        return _target_contains_sensitive_name(target.value)
+
+    return False
+
+
+def _capture_source(filename: str, lineno: int) -> str:
+    """Return traced source with sensitive assignment values redacted.
+
+    Assignment targets are recursively inspected so sensitive names are
+    detected in simple assignments, tuple/list unpacking, starred targets,
+    and attribute assignments.
 
     Args:
         filename: Path to the Python source file.
         lineno: Line number whose source should be captured.
 
     Returns:
-        The source line with sensitive assignments redacted, or an empty
-        string when the source cannot be retrieved.
+        The source line with sensitive assignment values replaced by the
+        redaction marker, or the original source line when it cannot be
+        parsed independently (e.g., ``if True:`` is a valid part of a statement
+        but cannot be parsed as a standalone line). Returns an empty string when the
+        source cannot be retrieved.
     """
     try:
         source = linecache.getline(filename, lineno).strip()
@@ -136,20 +166,24 @@ def _capture_source(filename: str, lineno: int) -> str:
         try:
             tree = ast.parse(source)
         except SyntaxError:
+            # A single traced line may be an incomplete Python statement.
             return source
 
         for node in ast.walk(tree):
             if isinstance(node, ast.Assign):
-                for target in node.targets:
-                    if isinstance(target, ast.Name) and is_sensitive_name(target.id):
-                        return f"{target.id} = {_REDACTED}"
+                if any(
+                    _target_contains_sensitive_name(target) for target in node.targets
+                ):
+                    return source.split("=", 1)[0].rstrip() + f" = {_REDACTED}"
 
-            elif (
-                isinstance(node, ast.AnnAssign)
-                and isinstance(node.target, ast.Name)
-                and is_sensitive_name(node.target.id)
+            elif isinstance(node, ast.AnnAssign):
+                if _target_contains_sensitive_name(node.target):
+                    return source.split("=", 1)[0].rstrip() + f" = {_REDACTED}"
+
+            elif isinstance(node, ast.AugAssign) and _target_contains_sensitive_name(
+                node.target
             ):
-                return f"{node.target.id} = {_REDACTED}"
+                return source.split("=", 1)[0].rstrip() + f" {_REDACTED}"
 
         return source
 

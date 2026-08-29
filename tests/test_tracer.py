@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import linecache
 import math
 import sys
@@ -16,6 +17,7 @@ from traceveil.tracer import (
     _FileIndex,
     _in_range,
     _safe_repr,
+    _target_contains_sensitive_name,
 )
 
 GLOBAL_SETTING = "visible"
@@ -73,25 +75,62 @@ def test_capture_locals_redacts_sensitive_names_and_skips_dunders():
     assert "__dunder" not in captured
 
 
-def test_capture_source_redacts_sensitive_assignments_and_returns_plain_source(
-    tmp_path: Path,
-):
-    source_path = tmp_path / "sample_source.py"
+def test_capture_source_redacts_sensitive_assignment_targets(tmp_path: Path):
 
+    source_path = tmp_path / "sample_source.py"
     source_path.write_text(
-        "password = 'hidden'\ndisplay_name = 'Ada'\nif True:\n",
+        "password = 'hidden'\n"
+        "username = 'Ada'\n"
+        "username, password = values\n"
+        "[username, (token, password)] = values\n"
+        "*password, username = values\n"
+        "password: str = 'hidden'\n"
+        "obj.password = 'hidden'\n"
+        "obj.username = 'Ada'\n"
+        "if True:\n"
+        "return JSONResponse(\n",
         encoding="utf-8",
     )
-
     linecache.clearcache()
 
     assert _capture_source(str(source_path), 1) == f"password = {_REDACTED}"
+    assert _capture_source(str(source_path), 2) == "username = 'Ada'"
+    assert _capture_source(str(source_path), 3) == f"username, password = {_REDACTED}"
+    assert (
+        _capture_source(str(source_path), 4)
+        == f"[username, (token, password)] = {_REDACTED}"
+    )
+    assert _capture_source(str(source_path), 5) == f"*password, username = {_REDACTED}"
+    assert _capture_source(str(source_path), 6) == f"password: str = {_REDACTED}"
+    assert _capture_source(str(source_path), 7) == f"obj.password = {_REDACTED}"
+    assert _capture_source(str(source_path), 8) == "obj.username = 'Ada'"
+    assert _capture_source(str(source_path), 9) == "if True:"
+    assert _capture_source(str(source_path), 10) == "return JSONResponse("
 
-    assert _capture_source(str(source_path), 2) == "display_name = 'Ada'"
 
-    assert _capture_source(str(source_path), 3) == "if True:"
+def test__target_contains_sensitive_name_handles_nested_targets():
 
-    assert _capture_source(str(source_path), 99) == ""
+    assert _target_contains_sensitive_name(
+        ast.parse("password = value").body[0].targets[0]
+    )
+    assert _target_contains_sensitive_name(
+        ast.parse("username, password = value").body[0].targets[0]
+    )
+    assert _target_contains_sensitive_name(
+        ast.parse("[username, (token, password)] = value").body[0].targets[0]
+    )
+    assert _target_contains_sensitive_name(
+        ast.parse("*password, username = value").body[0].targets[0].elts[0]
+    )
+    assert _target_contains_sensitive_name(
+        ast.parse("obj.password = value").body[0].targets[0]
+    )
+    assert not _target_contains_sensitive_name(
+        ast.parse("username = value").body[0].targets[0]
+    )
+    assert not _target_contains_sensitive_name(
+        ast.parse("obj.username = value").body[0].targets[0]
+    )
 
 
 def test_file_index_finds_branches_and_caches_result(
