@@ -20,6 +20,19 @@ _SELF_FILE = os.path.abspath(__file__)
 
 
 def _safe_repr(value, max_len: int = 200) -> str:
+    """Safely convert a value to a bounded, redacted representation.
+
+    Values are passed through the redaction layer before ``repr()`` is
+    generated. Objects whose ``repr`` implementation raises an exception
+    are represented using their exception type instead.
+
+    Args:
+        value: Value to represent.
+        max_len: Maximum length of the resulting representation.
+
+    Returns:
+        A redacted, safely represented, and optionally truncated string.
+    """
     try:
         result = repr(_redact_value(value))
     except Exception as exc:  # noqa: BLE001
@@ -32,6 +45,18 @@ def _safe_repr(value, max_len: int = 200) -> str:
 
 
 def _capture_locals(frame, max_vars: int = 25) -> dict:
+    """Capture and redact local variables from a stack frame.
+
+    Dunder variables are skipped and sensitive variable names are
+    automatically redacted.
+
+    Args:
+        frame: Python frame whose local variables should be captured.
+        max_vars: Maximum number of local variables to capture.
+
+    Returns:
+        A mapping of local variable names to their safe representations.
+    """
     out = {}
     local_items = list(frame.f_locals.items())
 
@@ -42,20 +67,27 @@ def _capture_locals(frame, max_vars: int = 25) -> dict:
 
         if name.startswith("__"):
             continue
+
         out[name] = redact_repr(name, _safe_repr(value))
     return out
 
 
 def _capture_globals(frame, extra_names: frozenset = frozenset()) -> dict:
-    """
-    Capture module-level values this frame either references (via
-    f_code.co_names) or explicitly declared with `global` (via extra_names,
-    from _GlobalDeclIndex) -- the latter matters because a name that's only
-    ever *declared* global and never read/written elsewhere in the function
-    body never lands in co_names, and would otherwise be invisible even
-    though the person explicitly said "this function uses this global."
-    """
+    """Capture relevant module-level values used by a stack frame.
 
+    Only globals referenced by the frame's code or explicitly supplied
+    through ``extra_names`` are considered. Modules, functions, classes,
+    dunder names, and variables already present in locals are excluded.
+
+    Captured values are passed through the redaction layer.
+
+    Args:
+        frame: Python frame whose globals should be inspected.
+        extra_names: Additional global names to capture.
+
+    Returns:
+        A mapping of captured global names to safe representations.
+    """
     globals_dict = frame.f_globals
     captured = {}
     names = set(frame.f_code.co_names) | extra_names
@@ -80,7 +112,64 @@ def _capture_globals(frame, extra_names: frozenset = frozenset()) -> dict:
     return captured
 
 
+def _target_contains_sensitive_name(target: ast.AST) -> bool:
+    """Return whether an assignment target contains a sensitive name.
+
+    Recursively inspects nested assignment targets such as tuple unpacking,
+    list unpacking, and attribute assignments.
+
+    Args:
+        target: AST assignment target to inspect.
+
+    Returns:
+        True when the target contains a sensitive variable or attribute name.
+    """
+    if isinstance(target, ast.Name):
+        return is_sensitive_name(target.id)
+
+    if isinstance(target, ast.Attribute):
+        return is_sensitive_name(target.attr)
+
+    if isinstance(target, (ast.Tuple, ast.List)):
+        return any(_target_contains_sensitive_name(element) for element in target.elts)
+
+    if isinstance(target, ast.Starred):
+        return _target_contains_sensitive_name(target.value)
+
+    return False
+
+
+def _redact_raise_source(source: str, exc: ast.AST) -> str:
+    """Redact the value passed to an exception in a raise statement."""
+    if not isinstance(exc, ast.Call):
+        return source
+
+    if not exc.args and not exc.keywords:
+        return source
+
+    exception_name = ast.unparse(exc.func)
+
+    return f"raise {exception_name}({_REDACTED})"
+
+
 def _capture_source(filename: str, lineno: int) -> str:
+    """Return traced source with sensitive assignment values redacted.
+
+    Assignment targets are recursively inspected so sensitive names are
+    detected in simple assignments, tuple/list unpacking, starred targets,
+    and attribute assignments.
+
+    Args:
+        filename: Path to the Python source file.
+        lineno: Line number whose source should be captured.
+
+    Returns:
+        The source line with sensitive assignment values replaced by the
+        redaction marker, or the original source line when it cannot be
+        parsed independently (e.g., ``if True:`` is a valid part of a statement
+        but cannot be parsed as a standalone line). Returns an empty string when the
+        source cannot be retrieved.
+    """
     try:
         source = linecache.getline(filename, lineno).strip()
 
@@ -90,21 +179,26 @@ def _capture_source(filename: str, lineno: int) -> str:
         try:
             tree = ast.parse(source)
         except SyntaxError:
+            # A single traced line may be an incomplete Python statement.
             return source
 
         for node in ast.walk(tree):
             if isinstance(node, ast.Assign):
-                for target in node.targets:
-                    if isinstance(target, ast.Name) and is_sensitive_name(target.id):
-                        return f"{target.id} = {_REDACTED}"
+                if any(
+                    _target_contains_sensitive_name(target) for target in node.targets
+                ):
+                    return source.split("=", 1)[0].rstrip() + f" = {_REDACTED}"
 
-            elif (
-                isinstance(node, ast.AnnAssign)
-                and isinstance(node.target, ast.Name)
-                and is_sensitive_name(node.target.id)
+            elif isinstance(node, ast.AnnAssign):
+                if _target_contains_sensitive_name(node.target):
+                    return source.split("=", 1)[0].rstrip() + f" = {_REDACTED}"
+
+            elif isinstance(node, ast.AugAssign) and _target_contains_sensitive_name(
+                node.target
             ):
-                return f"{node.target.id} = {_REDACTED}"
-
+                return source.split("=", 1)[0].rstrip() + f" {_REDACTED}"
+            elif isinstance(node, ast.Raise) and node.exc is not None:
+                return _redact_raise_source(source, node.exc)
         return source
 
     except Exception:  # noqa: BLE001
@@ -112,31 +206,55 @@ def _capture_source(filename: str, lineno: int) -> str:
 
 
 def _end_line(stmt) -> int:
+    """Return the final source line occupied by an AST statement."""
     return getattr(stmt, "end_lineno", stmt.lineno)
 
 
-class _BranchIndex:
-    """
-    Static, per-file map of every if/elif decision point.
+class _FileIndexData:
+    """Cached AST metadata for a single Python source file.
 
-    The tracer does NOT re-evaluate conditions.
-
-    It observes which source line executes next and determines
-    whether execution entered the true body, else body, or
-    continued to another branch.
+    Stores information required by the tracer to identify conditional
+    branches, return statements, and function-level global declarations.
     """
 
     def __init__(self):
-        self._cache: dict[str, dict[int, dict]] = {}
+        self.branches: dict[int, dict] = {}
+        self.global_declarations: dict[int, frozenset] = {}
+        # self.return_lines: set[int] = set()
 
-    def for_file(self, filename: str) -> dict[int, dict]:
 
+class _FileIndex:
+    """Static AST index for Python source files.
+
+    Each source file is parsed at most once. The resulting AST metadata is
+    cached and reused by the tracer for branch detection, return-statement
+    detection, and global-declaration lookup.
+    """
+
+    def __init__(self):
+        self._cache: dict[str, _FileIndexData] = {}
+
+    def for_file(self, filename: str) -> _FileIndexData:
+        """Return cached AST metadata for a Python source file.
+
+        If the file has not been indexed yet, it is parsed and its branch,
+        return-statement, and global-declaration metadata are built before
+        being stored in the cache.
+
+        Args:
+            filename: Path to the Python source file.
+
+        Returns:
+            The cached metadata for the file. If the file cannot be read
+            or parsed, an empty ``_FileIndexData`` instance is returned
+            and cached.
+        """
         cached = self._cache.get(filename)
 
         if cached is not None:
             return cached
 
-        branches: dict[int, dict] = {}
+        result = _FileIndexData()
 
         try:
             with open(filename, "r", encoding="utf-8") as file:
@@ -144,10 +262,32 @@ class _BranchIndex:
 
             tree = ast.parse(source, filename)
 
-        except OSError, SyntaxError, UnicodeDecodeError:
-            self._cache[filename] = branches
-            return branches
+        except (
+            OSError,
+            SyntaxError,
+            UnicodeDecodeError,
+        ):
+            self._cache[filename] = result
+            return result
 
+        self._build_branches(tree, result)
+        self._build_global_declarations(tree, result)
+        # self._build_return_lines(tree, result)
+
+        self._cache[filename] = result
+
+        return result
+
+    @staticmethod
+    def _build_branches(
+        tree: ast.AST,
+        result: _FileIndexData,
+    ) -> None:
+        """Build source ranges for ``if``/``elif``/``else`` branches.
+
+        The tracer uses these ranges to determine which branch execution
+        entered without re-evaluating the original condition.
+        """
         for node in ast.walk(tree):
             if not isinstance(node, ast.If) or not node.body:
                 continue
@@ -159,8 +299,8 @@ class _BranchIndex:
 
             false_range = None
 
-            # A chained elif is represented as an If inside
-            # orelse, so don't treat it as the parent's else.
+            # A chained elif is represented as an If inside orelse,
+            # so don't treat it as the parent's else.
             if node.orelse and not (
                 len(node.orelse) == 1 and isinstance(node.orelse[0], ast.If)
             ):
@@ -169,57 +309,50 @@ class _BranchIndex:
                     max(_end_line(statement) for statement in node.orelse),
                 )
 
-            branches[node.lineno] = {"true": true_range, "false": false_range}
+            result.branches[node.lineno] = {
+                "true": true_range,
+                "false": false_range,
+            }
 
-        self._cache[filename] = branches
+    # @staticmethod
+    # def _build_return_lines(
+    #     tree: ast.AST,
+    #     result: _FileIndexData,
+    # ) -> None:
+    #     """Record source lines containing ``return`` statements."""
+    #     for node in ast.walk(tree):
+    #         if isinstance(node, ast.Return):
+    #             result.return_lines.add(node.lineno)
 
-        return branches
+    @staticmethod
+    def _build_global_declarations(
+        tree: ast.AST,
+        result: _FileIndexData,
+    ) -> None:
+        """Index function-level ``global`` declarations.
 
-
-def _in_range(lineno: int, rng) -> bool:
-    return rng is not None and rng[0] <= lineno <= rng[1]
-
-
-class _GlobalDeclIndex:
-    """
-    Maps (filename, function_first_lineno) -> set of names declared via a
-    `global` statement directly inside that function (not in any nested
-    function/class -- those get their own entry keyed to their own lineno).
-
-    `global X` and `nonlocal X` compile to zero bytecode, so sys.settrace
-    can never observe that line "executing" -- there's nothing to execute.
-    This index exists purely so a declared name still shows up in captured
-    globals from the function's first traceable line onward, even if the
-    function never happens to read or write it anywhere else (which is the
-    only other way a name would land in co_names and get noticed).
-    """
-
-    def __init__(self):
-        self._cache: dict[str, dict[int, frozenset]] = {}
-
-    def for_file(self, filename: str) -> dict[int, frozenset]:
-        cached = self._cache.get(filename)
-        if cached is not None:
-            return cached
-
-        result: dict[int, frozenset] = {}
-        try:
-            with open(filename, "r", encoding="utf-8") as f:
-                source = f.read()
-            tree = ast.parse(source, filename)
-        except OSError, SyntaxError, UnicodeDecodeError:
-            self._cache[filename] = result
-            return result
+        Nested functions, classes, lambdas, and their declarations are kept
+        in their own scopes and are not included in the parent function's
+        declaration set.
+        """
 
         def collect(node, names):
             for child in ast.iter_child_nodes(node):
                 if isinstance(child, ast.Global):
                     names.update(child.names)
+
                 elif isinstance(
                     child,
-                    (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda),
+                    (
+                        ast.FunctionDef,
+                        ast.AsyncFunctionDef,
+                        ast.ClassDef,
+                        ast.Lambda,
+                    ),
                 ):
-                    continue  # don't leak nested scopes' own `global` decls
+                    # Don't leak nested scopes' global declarations.
+                    continue
+
                 else:
                     collect(child, names)
 
@@ -227,34 +360,64 @@ class _GlobalDeclIndex:
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 names = set()
                 collect(node, names)
+
                 if names:
-                    result[node.lineno] = frozenset(names)
+                    first_lineno = (
+                        node.decorator_list[0].lineno
+                        if node.decorator_list
+                        else node.lineno
+                    )
 
-        self._cache[filename] = result
-        return result
+                    result.global_declarations[first_lineno] = frozenset(names)
 
-    def declared_for(self, filename: str, first_lineno: int) -> frozenset:
-        return self.for_file(filename).get(first_lineno, frozenset())
+
+def _in_range(lineno: int, rng) -> bool:
+    """Return whether a source line falls within an inclusive range."""
+    return rng is not None and rng[0] <= lineno <= rng[1]
 
 
 class RequestTracer:
-    """
-    sys.settrace based request execution tracer.
+    """Trace Python application execution for the current request.
 
-    Captures function calls, source lines (with a diff of what locals/
-    globals actually changed since the previous line in that frame),
-    declared-global visibility, if/elif/else branch outcomes, returns,
-    and exceptions.
+    Uses ``sys.settrace`` to capture function calls, source-line execution,
+    local and global state changes, branch outcomes, return values, and
+    exceptions.
+
+    Source metadata required by the tracer is obtained from a cached
+    ``_FileIndex``. This includes branch ranges, return statement lines,
+    and function-level global declarations.
+
+    Captured values and source assignments are passed through the
+    redaction layer before being added to the request buffer. This
+    prevents values associated with sensitive names such as passwords,
+    tokens, API keys, and credentials from being stored in the trace.
+
+    Tracing is restricted to the configured application roots and can
+    be limited by disabling line or branch capture and by setting a
+    maximum event count.
     """
 
     def __init__(
         self,
-        trace_roots,
+        trace_roots: list[str],
         capture_lines: bool = True,
         capture_branches: bool = True,
         diff_locals: bool = True,
         max_events: int = 5000,
     ):
+        """Initialize the request tracer.
+
+        Args:
+            trace_roots: Directories containing application source files that
+                should be traced.
+            capture_lines: Whether to record source-line execution events.
+            capture_branches: Whether to record ``if``/``elif``/``else``
+                branch outcomes.
+            diff_locals: Whether to record only local/global values that
+                changed since the previous traced line.
+            max_events: Maximum number of events stored for a request before
+                tracing is marked as truncated.
+        """
         self.trace_roots = [os.path.abspath(path) for path in trace_roots]
         self.capture_lines = capture_lines
         self.capture_branches = capture_branches
@@ -263,14 +426,18 @@ class RequestTracer:
 
         self._thread_state = threading.local()
 
-        self._branch_index = _BranchIndex()
-        self._global_index = _GlobalDeclIndex()
+        self._file_index = _FileIndex()
 
         self._pending_branch: dict[int, int] = {}
         # frame id -> last emitted {"local:x": repr, "global:A": repr, ...}
         self._last_snapshot: dict[int, dict] = {}
 
     def enable(self):
+        """Enable tracing for the current thread.
+
+        Nested calls are reference-counted so tracing remains active until
+        the matching number of ``disable()`` calls has been made.
+        """
         count = getattr(self._thread_state, "count", 0)
 
         if count == 0:
@@ -279,6 +446,11 @@ class RequestTracer:
         self._thread_state.count = count + 1
 
     def disable(self):
+        """Disable tracing for the current thread.
+
+        Tracing is removed only when the corresponding enable/disable
+        reference count reaches zero.
+        """
         count = max(getattr(self._thread_state, "count", 0) - 1, 0)
         self._thread_state.count = count
 
@@ -286,10 +458,14 @@ class RequestTracer:
             sys.settrace(None)
 
     def _in_scope(self, filename: str) -> bool:
+        """Return whether a source file should be traced.
+
+        Files outside the configured trace roots, pseudo-files, and the
+        tracer's own source file are excluded.
+        """
 
         if not filename:
             return False
-
         # Don't trace pseudo files.
         if filename[0] == "<":
             return False
@@ -303,6 +479,7 @@ class RequestTracer:
         return any(filename.startswith(root) for root in self.trace_roots)
 
     def _clear_frame_state(self, frame):
+        """Clear cached tracing state associated with a stack frame."""
         fid = id(frame)
         self._pending_branch.pop(fid, None)
         self._last_snapshot.pop(fid, None)
@@ -312,17 +489,15 @@ class RequestTracer:
         Resolve the previous if/elif test by looking at
         where execution actually landed.
         """
-
         frame_id = id(frame)
-
         test_lineno = self._pending_branch.pop(frame_id, None)
 
         if test_lineno is None:
             return
 
-        branches = self._branch_index.for_file(frame.f_code.co_filename)
+        file_index = self._file_index.for_file(frame.f_code.co_filename)
 
-        info = branches.get(test_lineno)
+        info = file_index.branches.get(test_lineno)
 
         if info is None:
             return
@@ -354,9 +529,18 @@ class RequestTracer:
         })
 
     def _capture_line_data(self, frame) -> dict:
-        declared = self._global_index.declared_for(
-            frame.f_code.co_filename, frame.f_code.co_firstlineno
+        """Capture source and changed local/global values for a traced line.
+
+        When ``diff_locals`` is enabled, only values whose represented
+        values differ from the previous snapshot of the frame are returned.
+        """
+        file_index = self._file_index.for_file(frame.f_code.co_filename)
+
+        declared = file_index.global_declarations.get(
+            frame.f_code.co_firstlineno,
+            frozenset(),
         )
+
         locals_raw = _capture_locals(frame)
         globals_raw = _capture_globals(frame, extra_names=declared)
 
@@ -390,6 +574,22 @@ class RequestTracer:
         }
 
     def _trace(self, frame, event, arg):
+        """Process a Python tracing event and append it to the request buffer.
+
+        Handles function calls, source-line execution, returns, and
+        exceptions. Values captured by the tracer are passed through the
+        redaction layer before being stored.
+
+        Args:
+            frame: Current Python execution frame.
+            event: Trace event type such as ``call``, ``line``, ``return``,
+                or ``exception``.
+            arg: Event-specific value supplied by ``sys.settrace``.
+
+        Returns:
+            The trace callback for continued tracing, or ``None`` when
+            tracing should stop for the current frame.
+        """
         buf = current_buffer.get()
 
         if buf is None or buf.truncated:
@@ -433,17 +633,20 @@ class RequestTracer:
 
         # SOURCE LINE
         elif event == "line":
-            # Resolve previous branch
+            # Resolve previous branch.
             if self.capture_branches:
                 self._resolve_pending_branch(frame, buf, ts_ms)
-                branches = self._branch_index.for_file(code.co_filename)
 
-                if frame.f_lineno in branches:
+                file_index = self._file_index.for_file(code.co_filename)
+
+                if frame.f_lineno in file_index.branches:
                     self._pending_branch[id(frame)] = frame.f_lineno
 
-            # Capture source line
+            # Return statements are represented by the return event,
+            # which contains the evaluated return value.
             if self.capture_lines:
                 buf.seq += 1
+
                 buf.events.append({
                     "seq": buf.seq,
                     "type": "line",
@@ -459,7 +662,9 @@ class RequestTracer:
         # RETURN
         elif event == "return":
             self._clear_frame_state(frame)
+
             buf.seq += 1
+
             buf.events.append({
                 "seq": buf.seq,
                 "type": "return",

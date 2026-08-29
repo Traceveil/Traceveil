@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import dataclasses
+
 import pytest
 from cryptography.fernet import Fernet
 from pydantic import BaseModel
@@ -105,6 +107,7 @@ def test_redact_value_recurses_through_supported_containers():
         "password": "hidden",
         "nested": [{"api_key": "abc"}, ("visible", {"secret_note": "nope"})],
         "set_value": {"ok", "public"},
+        "frozenset_value": frozenset({"ok", "public"}),
     }
 
     redacted = _redact_value(value)
@@ -114,6 +117,25 @@ def test_redact_value_recurses_through_supported_containers():
     assert redacted["nested"][0]["api_key"] == _REDACTED
     assert redacted["nested"][1][1]["secret_note"] == _REDACTED
     assert redacted["set_value"] == {"ok", "public"}
+    assert redacted["frozenset_value"] == frozenset({"ok", "public"})
+
+
+def test_redact_value_supports_exceptions():
+
+    class ABC(Exception): ...
+
+    redacted = _redact_value(
+        ABC({
+            "info": {"name": "admin", "password": "admin123"},
+            "api_key": "ajk_123",
+        })
+    )
+    assert redacted == (
+        {
+            "info": {"name": "admin", "password": _REDACTED},
+            "api_key": _REDACTED,
+        },
+    )
 
 
 def test_redact_value_supports_pydantic_models():
@@ -130,3 +152,85 @@ def test_redact_value_supports_pydantic_models():
         "username": "ada",
         "api_token": _REDACTED,
     }
+
+
+def test_redact_value_supports_dataclasses():
+
+    @dataclasses.dataclass
+    class Credentials:
+        username: str
+        password: str
+
+    redacted = _redact_value(
+        Credentials(
+            username="ada",
+            password="secret",
+        )
+    )
+
+    assert redacted == {
+        "username": "ada",
+        "password": _REDACTED,
+    }
+
+
+def test_redact_value_handles_circular_pydantic_serialization_reference():
+    class Node(BaseModel):
+        name: str
+        child: Node | None = None
+
+    root = Node(name="root")
+    child = Node(name="child")
+
+    root.child = child
+    child.child = root
+
+    redacted = _redact_value(root)
+
+    assert redacted == {
+        "name": "root",
+        "child": {"name": "child", "child": "<circular reference>"},
+    }
+
+
+def test_redact_value_handles_circular_dataclass_reference():
+    @dataclasses.dataclass
+    class Node:
+        name: str
+        child: object = None
+
+    node = Node("root")
+    node.child = node
+
+    redacted = _redact_value(node)
+
+    assert redacted == {
+        "name": "root",
+        "child": "<circular reference>",
+    }
+
+
+def test_redact_value_handles_circular_dict_reference():
+    value = {}
+    value["name"] = "ada"
+    value["self"] = value
+
+    redacted = _redact_value(value)
+
+    assert redacted == {
+        "name": "ada",
+        "self": "<circular reference>",
+    }
+
+
+def test_redact_value_handles_circular_list_reference():
+    value = []
+    value.append("ada")
+    value.append(value)
+
+    redacted = _redact_value(value)
+
+    assert redacted == [
+        "ada",
+        "<circular reference>",
+    ]

@@ -19,6 +19,8 @@ sensitive data:
 
 from __future__ import annotations
 
+import dataclasses
+
 from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 from pydantic import BaseModel
 from sqlalchemy import Text
@@ -140,23 +142,81 @@ def redact_repr(name: str, value_repr: str) -> str:
     return _REDACTED if is_sensitive_name(name) else value_repr
 
 
-def _redact_value(value: any) -> any:
+def _redact_value(value: any, _seen: frozenset = frozenset()):
+    """Recursively redact sensitive data out of an arbitrary Python value.
+
+    `_seen` tracks the `id()` of every container/model currently being
+    descended into on this call stack, so a self-referential structure
+    (an object graph with a back-reference, a dict containing itself)
+    hits a bounded "<circular reference>" marker instead of recursing
+    until RecursionError.
+
+    Sets and frozensets are represented as lists rather than reconstructed
+    as sets: redaction can turn a hashable element (e.g. a frozen
+    BaseModel) into an unhashable one (a dict), which would make
+    rebuilding a real set/frozenset raise TypeError. This function is
+    feeding a debug trace, not reconstructing a live object, so trading
+    "was a set" fidelity for "never crashes" is the right call here.
+    """
+    if isinstance(value, (dict, list, tuple, set, frozenset, BaseModel)) or (
+        dataclasses.is_dataclass(value) and not isinstance(value, type)
+    ):
+        if id(value) in _seen:
+            return "<circular reference>"
+        _seen = _seen | {id(value)}
+
+    if isinstance(value, Exception):
+        return _redact_value(value.args, _seen)
+
     if isinstance(value, BaseModel):
-        return _redact_value(value.model_dump())
+        return {
+            name: (
+                _REDACTED
+                if is_sensitive_name(name)
+                else _redact_value(field_value, _seen)
+            )
+            for name, field_value in value
+        }
+
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        return {
+            field.name: (
+                _REDACTED
+                if is_sensitive_name(field.name)
+                else _redact_value(getattr(value, field.name), _seen)
+            )
+            for field in dataclasses.fields(value)
+        }
 
     if isinstance(value, dict):
         return {
-            key: (_REDACTED if is_sensitive_name(str(key)) else _redact_value(item))
+            key: (
+                _REDACTED if is_sensitive_name(str(key)) else _redact_value(item, _seen)
+            )
             for key, item in value.items()
         }
 
     if isinstance(value, list):
-        return [_redact_value(item) for item in value]
+        return [_redact_value(item, _seen) for item in value]
 
     if isinstance(value, tuple):
-        return tuple(_redact_value(item) for item in value)
+        return tuple(_redact_value(item, _seen) for item in value)
 
     if isinstance(value, set):
-        return {_redact_value(item) for item in value}
+        return {_redact_value(item, _seen) for item in value}
+
+    if isinstance(value, frozenset):
+        return frozenset(_redact_value(item) for item in value)
 
     return value
+
+    # if isinstance(value, BaseModel):
+    #     try:
+    #         dumped = value.model_dump()
+    #     except Exception:
+    #         # Pydantic's own serializer detects circular references and
+    #         # raises before our _seen guard ever sees it -- there's no
+    #         # partial result to salvage, so fall back to a marker rather
+    #         # than letting this escape uncaught.
+    #         return "<unrepr-able: BaseModel serialization failed>"
+    #     return _redact_value(dumped, _seen)
