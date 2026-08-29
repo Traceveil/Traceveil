@@ -248,7 +248,11 @@ class _FileIndex:
 
             tree = ast.parse(source, filename)
 
-        except OSError, SyntaxError, UnicodeDecodeError:
+        except (
+            OSError,
+            SyntaxError,
+            UnicodeDecodeError,
+        ):
             self._cache[filename] = result
             return result
 
