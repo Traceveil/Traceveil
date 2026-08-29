@@ -362,7 +362,13 @@ class _FileIndex:
                 collect(node, names)
 
                 if names:
-                    result.global_declarations[node.lineno] = frozenset(names)
+                    first_lineno = (
+                        node.decorator_list[0].lineno
+                        if node.decorator_list
+                        else node.lineno
+                    )
+
+                    result.global_declarations[first_lineno] = frozenset(names)
 
 
 def _in_range(lineno: int, rng) -> bool:

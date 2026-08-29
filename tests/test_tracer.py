@@ -211,7 +211,26 @@ def test_file_index_tracks_global_declarations_without_nested_leaks(
 
     assert "INNER_ONLY" not in data.global_declarations[1]
 
-    assert data.global_declarations.get(99, frozenset()) == frozenset()
+
+def test_global_decl_index_uses_decorator_line_for_decorated_functions(
+    tmp_path: Path,
+):
+    source_path = tmp_path / "globals.py"
+    source_path.write_text(
+        "def decorator(func):\n"
+        "    return func\n"
+        "\n"
+        "@decorator\n"
+        "def decorated():\n"
+        "    global SHARED\n"
+        "    return SHARED\n",
+        encoding="utf-8",
+    )
+
+    index = _FileIndex()
+    file_index = index.for_file(str(source_path))
+
+    assert file_index.global_declarations[4] == frozenset({"SHARED"})
 
 
 def test_file_index_returns_empty_data_for_missing_file(

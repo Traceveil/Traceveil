@@ -5,6 +5,8 @@ from fastapi.responses import JSONResponse
 
 router = APIRouter()
 
+GLOBAL_MESSAGE = "Hello from global"
+
 
 def modify_req_res(func):
     @wraps(func)
@@ -26,6 +28,8 @@ def modify_req_res(func):
 @router.get("/data")
 @modify_req_res
 async def get_data(request: Request):
+    global GLOBAL_MESSAGE  # noqa: PLW0602
+
     user = request.state.custom_user
 
-    return {"message": f"Hello {user}"}
+    return {"message": f"{GLOBAL_MESSAGE}, {user}"}
