@@ -38,17 +38,6 @@ def helper_for_capture_locals():
     return _capture_locals(frame), (username, password, __dunder)
 
 
-def helper_for_global_capture(value, password="hidden"):
-    local_value = value + 1
-
-    if local_value > 2:
-        result = GLOBAL_SETTING
-    else:
-        result = "low"
-
-    return result, password
-
-
 def helper_that_raises():
     raise RuntimeError("boom")
 
@@ -251,6 +240,16 @@ def test_request_tracer_records_calls_lines_branches_returns_and_redacts_args():
 
     tracer.enable()
 
+    def helper_for_global_capture(value, password="hidden"):
+        local_value = value + 1
+
+        if local_value > 2:
+            result = GLOBAL_SETTING
+        else:
+            result = "low"
+
+        return result, password
+
     try:
         assert helper_for_global_capture(2, password="secret") == (
             GLOBAL_SETTING,
@@ -281,10 +280,48 @@ def test_request_tracer_records_calls_lines_branches_returns_and_redacts_args():
         for event in events
     )
 
+    # Anonymous return values preserve their original representation because
+    # the `return` trace event only receives the evaluated value. The original
+    # sensitive variable name (result, password) is no longer available, so the tracer
+    # only sees `('visible', 'secret')`.
     assert events[-1]["data"]["return_value"] == (f"('{GLOBAL_SETTING}', 'secret')")
 
     assert all(event["seq"] > 0 for event in events)
     assert all(math.isfinite(event["ts_ms"]) for event in events)
+
+
+def test_request_tracer_redacts_sensitive_return_values():
+    tracer = RequestTracer([Path(__file__).parent], max_events=100)
+
+    buffer = RequestBuffer("req-2")
+    token = current_buffer.set(buffer)
+
+    tracer.enable()
+
+    def helper_for_redacted_return():
+        return {
+            "username": "ada",
+            "password": "secret",
+            "api_key": "hidden-key",
+        }
+
+    try:
+        helper_for_redacted_return()
+    finally:
+        tracer.disable()
+        current_buffer.reset(token)
+
+    events = [
+        event
+        for event in buffer.events
+        if event["func"] == "helper_for_redacted_return"
+    ]
+
+    return_event = next(event for event in events if event["type"] == "return")
+
+    assert return_event["data"]["return_value"] == (
+        "{'username': 'ada', 'password': '***REDACTED***', 'api_key': '***REDACTED***'}"
+    )
 
 
 def test_request_tracer_records_exception_events_and_clears_trace():
