@@ -16,6 +16,7 @@ from traceveil.tracer import (
     _capture_source,
     _FileIndex,
     _in_range,
+    _redact_raise_source,
     _safe_repr,
     _target_contains_sensitive_name,
 )
@@ -312,8 +313,37 @@ def test_request_tracer_records_exception_events_and_clears_trace():
 
     assert exception_events[0]["data"] == {
         "exc_type": "RuntimeError",
-        "exc_value": "RuntimeError('boom')",
+        "exc_value": "('boom',)",
     }
+
+
+def test_redact_raise_source_redacts_exception_arguments():
+    source = 'raise RuntimeError({"password": "secret"})'
+    tree = ast.parse(source)
+    raise_node = tree.body[0]
+
+    assert isinstance(raise_node, ast.Raise)
+    assert _redact_raise_source(source, raise_node.exc) == (
+        f"raise RuntimeError({_REDACTED})"
+    )
+
+
+def test_redact_raise_source_returns_source_for_raise_without_arguments():
+    source = "raise RuntimeError"
+    tree = ast.parse(source)
+    raise_node = tree.body[0]
+
+    assert isinstance(raise_node, ast.Raise)
+    assert _redact_raise_source(source, raise_node.exc) == source
+
+
+def test_redact_raise_source_preserves_existing_exception_variable():
+    source = "raise exc"
+    tree = ast.parse(source)
+    raise_node = tree.body[0]
+
+    assert isinstance(raise_node, ast.Raise)
+    assert _redact_raise_source(source, raise_node.exc) == source
 
 
 def test_request_tracer_stops_when_event_cap_is_reached():

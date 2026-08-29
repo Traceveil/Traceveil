@@ -141,6 +141,10 @@ def redact_repr(name: str, value_repr: str) -> str:
 
 
 def _redact_value(value: any) -> any:
+
+    if isinstance(value, Exception):
+        return _redact_value(value.args)
+
     if isinstance(value, BaseModel):
         return _redact_value(value.model_dump())
 

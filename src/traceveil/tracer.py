@@ -139,6 +139,19 @@ def _target_contains_sensitive_name(target: ast.AST) -> bool:
     return False
 
 
+def _redact_raise_source(source: str, exc: ast.AST) -> str:
+    """Redact the value passed to an exception in a raise statement."""
+    if not isinstance(exc, ast.Call):
+        return source
+
+    if not exc.args and not exc.keywords:
+        return source
+
+    exception_name = ast.unparse(exc.func)
+
+    return f"raise {exception_name}({_REDACTED})"
+
+
 def _capture_source(filename: str, lineno: int) -> str:
     """Return traced source with sensitive assignment values redacted.
 
@@ -184,7 +197,8 @@ def _capture_source(filename: str, lineno: int) -> str:
                 node.target
             ):
                 return source.split("=", 1)[0].rstrip() + f" {_REDACTED}"
-
+            elif isinstance(node, ast.Raise) and node.exc is not None:
+                return _redact_raise_source(source, node.exc)
         return source
 
     except Exception:  # noqa: BLE001

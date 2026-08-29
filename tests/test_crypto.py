@@ -130,3 +130,21 @@ def test_redact_value_supports_pydantic_models():
         "username": "ada",
         "api_token": _REDACTED,
     }
+
+
+def test_redact_value_supports_exceptions():
+
+    class ABC(Exception): ...
+
+    redacted = _redact_value(
+        ABC({
+            "info": {"name": "admin", "password": "admin123"},
+            "api_key": "ajk_123",
+        })
+    )
+    assert redacted == (
+        {
+            "info": {"name": "admin", "password": _REDACTED},
+            "api_key": _REDACTED,
+        },
+    )
