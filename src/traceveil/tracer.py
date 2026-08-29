@@ -219,8 +219,8 @@ class _FileIndexData:
 
     def __init__(self):
         self.branches: dict[int, dict] = {}
-        self.return_lines: set[int] = set()
         self.global_declarations: dict[int, frozenset] = {}
+        # self.return_lines: set[int] = set()
 
 
 class _FileIndex:
@@ -271,8 +271,8 @@ class _FileIndex:
             return result
 
         self._build_branches(tree, result)
-        self._build_return_lines(tree, result)
         self._build_global_declarations(tree, result)
+        # self._build_return_lines(tree, result)
 
         self._cache[filename] = result
 
@@ -314,15 +314,15 @@ class _FileIndex:
                 "false": false_range,
             }
 
-    @staticmethod
-    def _build_return_lines(
-        tree: ast.AST,
-        result: _FileIndexData,
-    ) -> None:
-        """Record source lines containing ``return`` statements."""
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Return):
-                result.return_lines.add(node.lineno)
+    # @staticmethod
+    # def _build_return_lines(
+    #     tree: ast.AST,
+    #     result: _FileIndexData,
+    # ) -> None:
+    #     """Record source lines containing ``return`` statements."""
+    #     for node in ast.walk(tree):
+    #         if isinstance(node, ast.Return):
+    #             result.return_lines.add(node.lineno)
 
     @staticmethod
     def _build_global_declarations(

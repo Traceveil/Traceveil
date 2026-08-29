@@ -1,6 +1,8 @@
 import asyncio
 import os
 
+from app.api.circular import router as circular_api_router
+from app.api.decorator import router as decorator_api_router
 from app.api.sensitive import router as secrets_api_router
 from config import get_settings
 from fastapi import FastAPI, HTTPException
@@ -53,6 +55,7 @@ async def load_user(user_id):
 
 @app.get("/checkout")
 async def checkout(user_id: int = 1, price: float = 100):
+
     user = await load_user(user_id)
     if user is None:
         raise HTTPException(status_code=404, detail="user not found")
@@ -81,3 +84,5 @@ async def slow_checkout(user_id: int = 1, price: float = 100, delay: float = 0.0
 
 
 app.include_router(secrets_api_router, tags=["Secret checks"])
+app.include_router(circular_api_router, tags=["Circular references traces"])
+app.include_router(decorator_api_router, tags=["Trace Decorator Behavior"])
