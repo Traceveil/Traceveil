@@ -8,10 +8,10 @@ class RateLimitMiddleware:
         self,
         app,
         *,
-        bypass_paths: list[SkipPath] | None = None,
+        skip_paths: list[SkipPath] | None = None,
     ):
         self.app = app
-        self.bypass_paths = bypass_paths or []
+        self.skip_paths = skip_paths or []
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
@@ -20,7 +20,7 @@ class RateLimitMiddleware:
 
         path = scope.get("path", "")
 
-        if any(bypass(path) for bypass in self.bypass_paths):
+        if any(bypass(path) for bypass in self.skip_paths):
             print(f"[RateLimit] Bypassing this middleware for path: {path}")
             await self.app(scope, receive, send)
 

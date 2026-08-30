@@ -8,7 +8,8 @@ from config import get_settings
 from fastapi import FastAPI, HTTPException
 from middlewares import RateLimitMiddleware
 
-from traceveil import TraceStore, install_fastapi
+from traceveil import TraceStore
+from traceveil.fastapi import configure_traceveil
 
 settings = get_settings()
 
@@ -19,7 +20,7 @@ store = TraceStore(
     trace_encryption_key=settings.trace_encryption_key,
 )
 
-bypass_paths = install_fastapi(
+bypass_paths = configure_traceveil(
     app,
     store,
     ignore_paths=[
@@ -33,7 +34,7 @@ bypass_paths = install_fastapi(
 
 app.add_middleware(
     RateLimitMiddleware,
-    bypass_paths=[bypass_paths],
+    skip_paths=[bypass_paths],
 )
 
 USERS = {1: {"name": "Ada", "member": True}, 2: {"name": "Grace", "member": False}}
