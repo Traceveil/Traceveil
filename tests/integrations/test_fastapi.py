@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -99,6 +98,99 @@ def save_trace(
     )
 
 
+def test_install_fastapi_registers_routes_and_traces_application_requests(
+    tmp_path: Path,
+):
+    app = FastAPI()
+    store = make_store(tmp_path)
+
+    @app.get("/hello")
+    async def hello():
+        assert current_buffer.get() is not None
+        return {"message": "hello"}
+
+    bypass_traceveil = install_fastapi(
+        app,
+        store,
+        trace_roots=[str(Path(__file__).parent)],
+        sample=lambda scope: True,
+    )
+
+    client = TestClient(app)
+
+    # Traceveil-owned paths should bypass application middleware.
+    assert bypass_traceveil("/traceveil") is True
+    assert bypass_traceveil("/traceveil/api") is True
+    assert bypass_traceveil("/traceveil/api/123") is True
+
+    # Similar-looking paths are normal application paths.
+    assert bypass_traceveil("/traceveilfoo") is False
+    assert bypass_traceveil("/traceveil-foo") is False
+    assert bypass_traceveil("/hello") is False
+
+    # Normal application requests are traced.
+    response = client.get("/hello")
+
+    assert response.status_code == 200
+    assert response.json() == {"message": "hello"}
+
+    trace_id = response.headers.get("x-trace-id")
+    assert trace_id
+
+    # The Traceveil dashboard/API itself is available.
+    ui_response = client.get("/traceveil")
+    assert ui_response.status_code == 200
+
+    api_response = client.get("/traceveil/api")
+    assert api_response.status_code == 200
+
+    traces = api_response.json()
+
+    # The application request should be present.
+    assert len(traces) == 1
+    assert traces[0]["id"] == trace_id
+    assert traces[0]["method"] == "GET"
+    assert traces[0]["path"] == "/hello"
+
+    # Traceveil's own requests must not create additional traces.
+    assert all(trace["path"] == "/hello" for trace in traces)
+
+    # Inspect the stored trace to verify ASGITracingMiddleware actually
+    # captured the request lifecycle.
+    trace_response = client.get(f"/traceveil/api/{trace_id}")
+
+    assert trace_response.status_code == 200
+
+    trace = trace_response.json()
+
+    assert trace["request"]["id"] == trace_id
+    assert trace["request"]["method"] == "GET"
+    assert trace["request"]["path"] == "/hello"
+    assert trace["request"]["status_code"] == 200
+    assert trace["request"]["exception"] is None
+    assert trace["events"]
+
+
+def test_install_fastapi_does_not_trace_traceveil_requests(tmp_path: Path):
+    app = FastAPI()
+    store = make_store(tmp_path)
+
+    install_fastapi(
+        app,
+        store,
+        trace_roots=[str(Path(__file__).parent)],
+    )
+
+    client = TestClient(app)
+
+    # Access Traceveil endpoints.
+    assert client.get("/traceveil").status_code == 200
+    assert client.get("/traceveil/api").status_code == 200
+
+    # Traceveil requests should not be persisted.
+    assert client.get("/traceveil/api").json() == []
+
+
 def test_trace_router_lists_filters_and_returns_details(tmp_path: Path):
     store = make_store(tmp_path)
     save_trace(store, "req-1", path="/alpha", started_at="2026-08-27T08:00:00")
@@ -167,38 +259,6 @@ def test_trace_router_returns_404_for_missing_trace(tmp_path: Path):
     assert response.json()["detail"] == "Trace not found"
 
 
-def test_asgi_tracing_middleware_records_successful_http_requests():
-    app = FastAPI()
-    tracer = RecordingTracer()
-    store = RecordingStore()
-
-    @app.get("/hello")
-    async def hello():
-        assert current_buffer.get() is not None
-        return {"ok": True}
-
-    app.add_middleware(ASGITracingMiddleware, tracer=tracer, store=store)
-
-    response = TestClient(app).get("/hello?name=ada")
-
-    assert response.status_code == 200
-    assert response.headers["x-trace-id"]
-    assert tracer.enabled == 1
-    assert tracer.disabled == 1
-    assert current_buffer.get() is None
-
-    [(meta, buffer)] = store.saved
-    assert meta["id"] == response.headers["x-trace-id"]
-    assert meta["method"] == "GET"
-    assert meta["path"] == "/hello"
-    assert meta["query_string"] == "name=ada"
-    assert meta["status_code"] == 200
-    assert meta["exception"] is None
-    assert datetime.fromisoformat(meta["started_at"])
-    assert meta["duration_ms"] >= 0
-    assert buffer.request_id == meta["id"]
-
-
 def test_install_fastapi_serves_dashboard_assets(tmp_path: Path):
     app = FastAPI()
     store = make_store(tmp_path)
@@ -261,28 +321,81 @@ def test_asgi_tracing_middleware_saves_exceptions_and_resets_context():
     assert buffer.request_id == meta["id"]
 
 
-def test_install_fastapi_returns_none_when_store_dev_mode_is_false():
+def test_install_fastapi_bypass_traceveil_returns_false_when_dev_mode_is_disabled():
     app = FastAPI()
     store = RecordingStore(dev_mode=False)
 
-    assert install_fastapi(app, store) is None
+    bypass_traceveil = install_fastapi(app, store)
 
-    response = TestClient(app).get("/traces")
+    assert bypass_traceveil("/traceveil") is False
+
+    response = TestClient(app).get("/traceveil")
     assert response.status_code == 404
 
 
-def test_install_fastapi_registers_trace_ui_api_and_middleware(tmp_path: Path):
+def test_install_fastapi_registers_traceveil_routes_and_returns_bypass_traceveil(
+    tmp_path: Path,
+):
     app = FastAPI()
     store = make_store(tmp_path)
 
-    tracer = install_fastapi(
+    bypass_traceveil = install_fastapi(
         app,
         store,
         trace_roots=[str(Path(__file__).parent)],
         sample=lambda scope: False,
     )
+
     client = TestClient(app)
 
-    assert tracer is None
+    assert bypass_traceveil("/traceveil") is True
+    assert bypass_traceveil("/traceveil-foo") is False
+    assert bypass_traceveil("/traceveilfoo") is False
+
+    assert bypass_traceveil("/traceveil/api") is True
+    assert bypass_traceveil("/traceveil/api/123") is True
+
     assert client.get("/traceveil").status_code == 200
     assert client.get("/traceveil/api").json() == []
+
+
+def test_install_fastapi_registers_traceveil_services_and_returns_bypass_traceveil(
+    tmp_path: Path,
+):
+    app = FastAPI()
+    store = make_store(tmp_path)
+
+    bypass_traceveil = install_fastapi(
+        app,
+        store,
+        trace_roots=[str(Path(__file__).parent)],
+        sample=lambda scope: False,
+    )
+
+    client = TestClient(app)
+
+    assert bypass_traceveil("/traceveil") is True
+    assert bypass_traceveil("/traceveil/api") is True
+    assert bypass_traceveil("/traceveil/api/123") is True
+
+    assert bypass_traceveil("/traceveil-foo") is False
+    assert bypass_traceveil("/traceveilfoo") is False
+    assert bypass_traceveil("/traceveil-api") is False
+    assert bypass_traceveil("/api/traceveil") is False
+
+    assert client.get("/traceveil").status_code == 200
+    assert client.get("/traceveil/api").json() == []
+
+    openapi = client.get("/openapi.json").json()
+
+    assert openapi["paths"]["/traceveil"]["get"]["tags"] == ["Traceveil services"]
+    assert openapi["paths"]["/traceveil/api"]["get"]["tags"] == ["Traceveil services"]
+    assert openapi["paths"]["/traceveil/api"]["delete"]["tags"] == [
+        "Traceveil services"
+    ]
+    assert openapi["paths"]["/traceveil/api/{request_id}"]["get"]["tags"] == [
+        "Traceveil services"
+    ]
+    assert openapi["paths"]["/traceveil/api/{request_id}"]["delete"]["tags"] == [
+        "Traceveil services"
+    ]

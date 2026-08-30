@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import time
 import uuid
 from collections.abc import Callable
@@ -122,6 +123,30 @@ class ASGITracingMiddleware:
             self.store.save(meta, buf)
 
 
+def _load_dashboard_html(*, api_base_url: str) -> str:
+    """Load and prepare the Traceveil dashboard HTML."""
+    project_root = Path(__file__).resolve().parents[1]
+    html_path = project_root / "ui" / "index.html"
+
+    html = html_path.read_text(encoding="utf-8")
+
+    return html.replace("{{API_BASE_URL}}", api_base_url)
+
+
+def _print_installation_info(*, base_url: str, store: TraceStore) -> None:
+    """Print Traceveil installation information."""
+    print(
+        "\n"
+        "\033[1;36m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m\n"
+        "\033[1;36m  🔍 Traceveil\033[0m\n"
+        "\033[1;36m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m\n"
+        f"\033[1;32m  UI    \033[0m http://127.0.0.1:8000{base_url}\n"
+        f"\033[1;33m  Reserved Prefix      \033[0m {base_url}/*\n"
+        f"\033[1;31m  ⚠  Add to .gitignore: \033[0m {store.db_path}\n"
+        "\033[1;36m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m\n"
+    )
+
+
 def install_fastapi(
     app: FastAPI,
     store: TraceStore,
@@ -131,69 +156,48 @@ def install_fastapi(
     capture_lines: bool = True,
     sample: Callable[[dict], bool] = lambda scope: True,
     max_events: int = 5000,
-) -> None:
-    """Enable Traceveil request tracing for a FastAPI application.
+) -> Callable[[str], bool]:
+    """Install Traceveil tracing and its dashboard on a FastAPI application.
 
-    Traceveil adds a pure ASGI middleware that automatically traces sampled
-    HTTP requests and persists their execution events in the configured
-    trace store.
-
-    It also registers the Traceveil trace-management API and web dashboard
-    for inspecting, searching, and deleting captured traces.
-
-    Use ``ignore_paths`` to exclude specific application paths and ``sample``
-    to control which requests are traced.
-
-    Example:
-        ```python
-        from fastapi import FastAPI
-
-        from traceveil import TraceStore, install_fastapi
-
-        app = FastAPI()
-
-        store = TraceStore(
-            database_url="sqlite:///traceveil.db",
-            dev_mode=True,
-        )
-
-        install_fastapi(
-            app,
-            store,
-            ignore_paths=["/health", "/metrics"],
-            trace_roots=["."],
-            capture_lines=True,
-        )
-        ```
-
-        After installation, Traceveil automatically traces eligible HTTP
-        requests and exposes the trace dashboard at:
-
-        ``http://127.0.0.1:8000/traces``
+    The Traceveil dashboard and API are exposed under the ``/traceveil``
+    prefix. The returned callable can be passed to application middleware
+    to bypass Traceveil-owned paths.
 
     Args:
-        app: FastAPI application to configure with Traceveil.
-        store: Trace store used to persist captured request traces.
-        ignore_paths: Request paths that should be excluded from tracing.
-        trace_roots: Source-code directories monitored by the tracer.
-        capture_lines: Whether source-code line execution events should be
-            captured.
-        sample: Callback that receives the ASGI scope and determines whether
-            the request should be traced.
-        max_events: Maximum number of trace events captured for a single
-            request.
+        app: FastAPI application to instrument.
+        store: TraceStore used to persist captured traces.
+        ignore_paths: Additional paths that should not be traced.
+        trace_roots: Filesystem roots containing application code to trace.
+        capture_lines: Whether to capture line-level execution events.
+        sample: Callback used to determine whether a request should be traced.
+        max_events: Maximum number of events recorded per request.
 
     Returns:
-        None. The provided FastAPI application is configured in place with
-        Traceveil middleware, trace-management endpoints, and the Traceveil
-        dashboard.
+        A callable that accepts a request path and returns ``True`` when
+        the path belongs to Traceveil and should bypass application-level
+        middleware.
+
+    Example:
+        >>> bypass_traceveil = install_fastapi(app, store)
+        >>>
+        >>> bypass_traceveil("/traceveil")
+        True
+        >>> bypass_traceveil("/traceveil/api")
+        True
+        >>> bypass_traceveil("/traceveil/api/123")
+        True
+        >>> bypass_traceveil("/users")
+        False
     """
 
     if not store.dev_mode:
-        return
+        return lambda path: False
 
-    if ignore_paths is None:
-        ignore_paths = []
+    base_url = "/traceveil"
+    api_base_url = f"{base_url}/api"
+
+    ignored_paths = set(ignore_paths or [])
+    reserved_path_pattern = re.compile(rf"^{re.escape(base_url)}(?:/.*)?$")
 
     tracer = RequestTracer(
         trace_roots or ["."],
@@ -201,21 +205,16 @@ def install_fastapi(
         max_events=max_events,
     )
 
-    project_root = Path(__file__).resolve().parents[1]
-    html_path = project_root / "ui" / "index.html"
-    base_url = "/traceveil"
-    api_base_url = f"{base_url}/api"
-
-    router = create_trace_router(store, path=api_base_url)
-    dashboard_html = html_path.read_text(encoding="utf-8")
-    dashboard_html = dashboard_html.replace(
-        "{{BASE_URL}}",
-        api_base_url,
+    # ---------------------------------------------------------
+    # Traceveil dashboard
+    # ---------------------------------------------------------
+    dashboard_html = _load_dashboard_html(
+        api_base_url=api_base_url,
     )
 
     @app.get(
         base_url,
-        tags=["Traceveil UI"],
+        tags=["Traceveil services"],
         summary="Open the Traceveil dashboard",
         description=(
             "Serve the Traceveil web dashboard for browsing and inspecting "
@@ -224,29 +223,28 @@ def install_fastapi(
     )
     async def trace_ui():
         """Serve the Traceveil trace inspection dashboard."""
-
         return HTMLResponse(content=dashboard_html)
 
-    app.include_router(router)
-
-    print(
-        "\n"
-        "\033[1;36m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m\n"
-        "\033[1;36m  🔍 Traceveil\033[0m\n"
-        "\033[1;36m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m\n"
-        f"\033[1;33m  Reserved Prefix      \033[0m {base_url}/*\n"
-        f"\033[1;32m  UI    \033[0m http://127.0.0.1:8000{base_url}\n"
-        f"\033[1;31m  ⚠  Add to .gitignore: \033[0m {store.db_path}\n"
-        "\033[1;36m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m\n"
+    # ---------------------------------------------------------
+    # Traceveil API
+    # ---------------------------------------------------------
+    app.include_router(
+        create_trace_router(
+            store,
+            path=api_base_url,
+        )
     )
 
+    # ---------------------------------------------------------
+    # Trace request middleware
+    # ---------------------------------------------------------
     user_sample = sample
 
     def sample_excluding_self(scope) -> bool:
-        # Exclude Traceveil's own paths and user-defined ignored paths.
+        """Exclude Traceveil and user-defined paths from tracing."""
         path = scope.get("path", "")
 
-        if path.startswith(base_url) or path in ignore_paths:
+        if path.startswith(base_url) or path in ignored_paths:
             return False
 
         return user_sample(scope)
@@ -258,7 +256,19 @@ def install_fastapi(
         sample=sample_excluding_self,
     )
 
-    return
+    # ---------------------------------------------------------
+    # Traceveil middleware bypass matcher
+    # ---------------------------------------------------------
+    def bypass_traceveil(path: str) -> bool:
+        """Return whether ``path`` belongs to Traceveil."""
+        return bool(reserved_path_pattern.match(path))
+
+    _print_installation_info(
+        base_url=base_url,
+        store=store,
+    )
+
+    return bypass_traceveil
 
 
 def create_trace_router(store: TraceStore, path: str) -> APIRouter:
@@ -273,10 +283,13 @@ def create_trace_router(store: TraceStore, path: str) -> APIRouter:
         An :class:`APIRouter` containing endpoints for listing,
         inspecting, and deleting traces.
     """
-    router = APIRouter(prefix=path, tags=["Traceveil APIs"])
+    router = APIRouter(
+        prefix=path,
+        tags=["Traceveil services"],
+    )
 
     @router.get(
-        "/",
+        "",
         summary="List captured traces",
         description=(
             "Return captured request traces ordered by start time. "
@@ -321,7 +334,7 @@ def create_trace_router(store: TraceStore, path: str) -> APIRouter:
             ]
 
     @router.delete(
-        "/",
+        "",
         summary="Delete all traces",
         description="Delete all captured request traces from the Traceveil store.",
     )
