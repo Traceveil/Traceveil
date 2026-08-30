@@ -6,6 +6,7 @@ from collections.abc import Callable
 from datetime import datetime
 
 from fastapi import FastAPI
+from fastapi.concurrency import run_in_threadpool
 
 from traceveil.context import RequestBuffer, current_buffer
 from traceveil.store import TraceStore
@@ -115,4 +116,4 @@ class ASGITracingMiddleware:
                 "exception": exc_repr,
             }
 
-            self.store.save(meta, buf)
+            await run_in_threadpool(self.store.save, meta, buf)
