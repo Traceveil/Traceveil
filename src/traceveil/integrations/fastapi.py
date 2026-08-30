@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path
 
 from fastapi import APIRouter, FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import HTMLResponse
 from sqlalchemy.orm import Session
 
 from traceveil.context import RequestBuffer, current_buffer
@@ -203,14 +203,14 @@ def install_fastapi(
 
     project_root = Path(__file__).resolve().parents[1]
     html_path = project_root / "ui" / "index.html"
+    app_name = "Traceveil"
+    base_url = "/traceveil"
+    api_base_url = f"{base_url}/api"
 
-    reserved_path = "/api/traces"
-    ui_path = "/traces"
-
-    router = create_trace_router(store, path=reserved_path)
+    router = create_trace_router(store, path=api_base_url)
 
     @app.get(
-        ui_path,
+        base_url,
         tags=["Traceveil UI"],
         summary="Open the Traceveil dashboard",
         description=(
@@ -220,7 +220,12 @@ def install_fastapi(
     )
     async def trace_ui():
         """Serve the Traceveil trace inspection dashboard."""
-        return FileResponse(html_path)
+        html = html_path.read_text(encoding="utf-8")
+
+        html = html.replace("{{APPLICATION_NAME}}", app_name)
+        html = html.replace("{{BASE_URL}}", api_base_url)
+
+        return HTMLResponse(content=html)
 
     app.include_router(router)
 
@@ -229,8 +234,8 @@ def install_fastapi(
         "\033[1;36m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m\n"
         "\033[1;36m  🔍 Traceveil\033[0m\n"
         "\033[1;36m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m\n"
-        f"\033[1;33m  APIs      \033[0m {reserved_path}/*\n"
-        f"\033[1;32m  UI    \033[0m http://127.0.0.1:8000{ui_path}\n"
+        f"\033[1;33m  Reserved Prefix      \033[0m {base_url}/*\n"
+        f"\033[1;32m  UI    \033[0m http://127.0.0.1:8000{base_url}\n"
         f"\033[1;31m  ⚠  Add to .gitignore: \033[0m {store.db_path}\n"
         "\033[1;36m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m\n"
     )
@@ -247,7 +252,7 @@ def install_fastapi(
         # Exclude Traceveil's own paths and user-defined ignored paths.
         path = scope.get("path", "")
 
-        if path.startswith(reserved_path) or path == ui_path or path in ignore_paths:
+        if path.startswith(base_url) or path in ignore_paths:
             return False
 
         return user_sample(scope)

@@ -18,7 +18,7 @@ from traceveil.integrations.fastapi import (
 from traceveil.store import TraceStore
 
 FERNET_KEY = Fernet.generate_key().decode()
-TRACES_API = "/api/traces"
+TRACES_API = "/traceveil/api"
 
 
 @dataclass
@@ -115,14 +115,14 @@ def test_trace_router_lists_filters_and_returns_details(tmp_path: Path):
     app.include_router(create_trace_router(store, TRACES_API))
     client = TestClient(app)
 
-    response = client.get("/api/traces", params={"limit": 2})
+    response = client.get("/traceveil/api", params={"limit": 2})
     assert response.status_code == 200
     assert [item["id"] for item in response.json()] == ["req-3", "req-2"]
 
-    response = client.get("/api/traces", params={"q": "beta"})
+    response = client.get("/traceveil/api", params={"q": "beta"})
     assert [item["id"] for item in response.json()] == ["req-2"]
 
-    response = client.get("/api/traces/req-1")
+    response = client.get("/traceveil/api/req-1")
     assert response.status_code == 200
     body = response.json()
     assert body["request"]["id"] == "req-1"
@@ -141,15 +141,15 @@ def test_trace_router_delete_endpoints(tmp_path: Path):
     app.include_router(create_trace_router(store, TRACES_API))
     client = TestClient(app)
 
-    response = client.delete("/api/traces/req-1")
+    response = client.delete("/traceveil/api/req-1")
     assert response.status_code == 200
     assert response.json() == {"deleted": True, "request_id": "req-1"}
 
-    response = client.delete("/api/traces/missing")
+    response = client.delete("/traceveil/api/missing")
     assert response.status_code == 404
     assert response.json()["detail"] == "Trace not found"
 
-    response = client.delete("/api/traces")
+    response = client.delete("/traceveil/api")
     assert response.status_code == 200
     assert response.json() == {"deleted": True, "count": 1}
 
@@ -161,7 +161,7 @@ def test_trace_router_returns_404_for_missing_trace(tmp_path: Path):
     app.include_router(create_trace_router(store, TRACES_API))
     client = TestClient(app)
 
-    response = client.get("/api/traces/missing")
+    response = client.get("/traceveil/api/missing")
 
     assert response.status_code == 404
     assert response.json()["detail"] == "Trace not found"
@@ -197,6 +197,18 @@ def test_asgi_tracing_middleware_records_successful_http_requests():
     assert datetime.fromisoformat(meta["started_at"])
     assert meta["duration_ms"] >= 0
     assert buffer.request_id == meta["id"]
+
+
+def test_install_fastapi_serves_dashboard_assets(tmp_path: Path):
+    app = FastAPI()
+    store = make_store(tmp_path)
+
+    install_fastapi(app, store)
+
+    client = TestClient(app)
+
+    ui = client.get("/traceveil")
+    assert ui.status_code == 200
 
 
 def test_asgi_tracing_middleware_bypasses_non_http_or_unsampled_requests():
@@ -272,5 +284,5 @@ def test_install_fastapi_registers_trace_ui_api_and_middleware(tmp_path: Path):
     client = TestClient(app)
 
     assert tracer is None
-    assert client.get("/traces").status_code == 200
-    assert client.get("/api/traces").json() == []
+    assert client.get("/traceveil").status_code == 200
+    assert client.get("/traceveil/api").json() == []
