@@ -52,6 +52,10 @@
          line-height: 1.5;
       }
 
+      body.modal-open {
+         overflow: hidden;
+      }
+
       button,
       input,
       select {
@@ -228,6 +232,7 @@
          display: flex;
          align-items: center;
          gap: 8px;
+         min-width: 0;
       }
 
       .method {
@@ -235,6 +240,7 @@
          font-size: 11px;
          font-weight: 600;
          color: var(--text-muted);
+         flex-shrink: 0;
       }
 
       .path {
@@ -245,6 +251,7 @@
          text-overflow: ellipsis;
          white-space: nowrap;
          flex: 1;
+         min-width: 0;
       }
 
       .pill {
@@ -460,25 +467,34 @@
 
       .node {
          position: relative;
+         min-width: 0;
       }
+
+      /*
+       * Event rows intentionally stay on a single line.
+       * Long event data is truncated and can be opened by clicking
+       * the row.
+       */
 
       .node-row {
          display: flex;
-         align-items: baseline;
+         align-items: center;
          gap: 8px;
-         padding: 4px 6px 4px 4px;
+         padding: 5px 6px 5px 4px;
          border-radius: 4px;
          cursor: default;
          font-family: var(--font-mono);
          font-size: 12.5px;
          position: relative;
+         min-width: 0;
+         width: 100%;
       }
 
       .node-row.is-toggleable {
          cursor: pointer;
       }
 
-      .node-row.is-toggleable:hover {
+      .node-row:hover {
          background: var(--bg-panel);
       }
 
@@ -488,7 +504,6 @@
          height: 7px;
          border-radius: 50%;
          flex-shrink: 0;
-         margin-top: 5px;
       }
 
       .node--call>.node-row::before {
@@ -520,7 +535,6 @@
          color: var(--text-faint);
          transition: transform .12s ease;
          font-size: 10px;
-         margin-top: 2px;
       }
 
       .node.is-open>.node-row .caret {
@@ -534,11 +548,15 @@
       .node-func {
          color: var(--amber);
          font-weight: 600;
+         flex-shrink: 0;
+         white-space: nowrap;
       }
 
       .node-loc {
          color: var(--text-faint);
          font-size: 11px;
+         flex-shrink: 0;
+         white-space: nowrap;
       }
 
       .node-ts {
@@ -550,15 +568,39 @@
          white-space: nowrap;
       }
 
+      /*
+       * This is the important part:
+       * data never wraps the event onto another line.
+       */
+
       .node-data {
          color: var(--text-muted);
-         overflow-wrap: anywhere;
+         min-width: 0;
+         flex: 1;
+         overflow: hidden;
+         text-overflow: ellipsis;
+         white-space: nowrap;
+         cursor: pointer;
+      }
+
+      .node-data:hover {
+         color: var(--text);
       }
 
       .node-source {
          color: var(--text);
          font-style: italic;
          opacity: .85;
+         min-width: 0;
+         max-width: 42%;
+         overflow: hidden;
+         text-overflow: ellipsis;
+         white-space: nowrap;
+         cursor: pointer;
+      }
+
+      .node-source:hover {
+         opacity: 1;
       }
 
       .node--line .node-data {
@@ -584,6 +626,7 @@
          gap: 5px;
          font-weight: 600;
          min-width: 72px;
+         flex-shrink: 0;
       }
 
       .branch-result.true {
@@ -601,11 +644,16 @@
       .branch-condition {
          color: var(--text);
          font-weight: 500;
+         overflow: hidden;
+         text-overflow: ellipsis;
+         white-space: nowrap;
+         min-width: 0;
       }
 
       .branch-landed {
          color: var(--text-faint);
          font-size: 11px;
+         flex-shrink: 0;
       }
 
       .branch-event {
@@ -637,6 +685,167 @@
          display: none;
       }
 
+      .github-bug-link {
+         display: inline-flex;
+         align-items: center;
+         gap: 7px;
+         padding: 6px 10px;
+         border: 1px solid var(--border);
+         border-radius: 6px;
+         color: var(--text-muted);
+         text-decoration: none;
+         font-size: 12px;
+         white-space: nowrap;
+         transition:
+            color .12s ease,
+            border-color .12s ease,
+            background .12s ease;
+      }
+
+      .github-bug-link:hover {
+         color: var(--text);
+         border-color: #3a4250;
+         background: var(--bg-elevated);
+      }
+
+      .github-bug-link svg {
+         width: 15px;
+         height: 15px;
+         flex-shrink: 0;
+      }
+
+      /* =========================================================
+         EVENT DETAIL MODAL
+      ========================================================= */
+
+      .event-modal {
+         position: fixed;
+         inset: 0;
+         z-index: 1000;
+         display: none;
+         align-items: center;
+         justify-content: center;
+         padding: 24px;
+         background: rgba(0, 0, 0, .68);
+         backdrop-filter: blur(3px);
+      }
+
+      .event-modal.is-visible {
+         display: flex;
+      }
+
+      .event-modal-panel {
+         width: min(900px, 100%);
+         max-height: min(760px, 90vh);
+         display: flex;
+         flex-direction: column;
+         background: var(--bg-panel);
+         border: 1px solid var(--border);
+         border-radius: 8px;
+         box-shadow: 0 24px 80px rgba(0, 0, 0, .45);
+         overflow: hidden;
+      }
+
+      .event-modal-header {
+         display: flex;
+         align-items: center;
+         gap: 12px;
+         padding: 14px 16px;
+         border-bottom: 1px solid var(--border);
+         flex-shrink: 0;
+      }
+
+      .event-modal-title {
+         display: flex;
+         align-items: center;
+         gap: 8px;
+         min-width: 0;
+         flex: 1;
+      }
+
+      .event-modal-title .event-type {
+         font-family: var(--font-mono);
+         font-weight: 600;
+         color: var(--amber);
+      }
+
+      .event-modal-title .event-location {
+         color: var(--text-faint);
+         font-family: var(--font-mono);
+         font-size: 11px;
+         overflow: hidden;
+         text-overflow: ellipsis;
+         white-space: nowrap;
+      }
+
+      .event-modal-close {
+         width: 30px;
+         height: 30px;
+         padding: 0;
+         display: flex;
+         align-items: center;
+         justify-content: center;
+         background: transparent;
+         border-color: transparent;
+         color: var(--text-muted);
+         font-size: 18px;
+      }
+
+      .event-modal-close:hover {
+         color: var(--text);
+         background: var(--bg-elevated);
+      }
+
+      .event-modal-body {
+         overflow: auto;
+         padding: 16px;
+      }
+
+      .event-modal-section {
+         margin-bottom: 18px;
+      }
+
+      .event-modal-section:last-child {
+         margin-bottom: 0;
+      }
+
+      .event-modal-label {
+         margin-bottom: 7px;
+         color: var(--text-faint);
+         font-size: 11px;
+         font-family: var(--font-mono);
+         text-transform: uppercase;
+         letter-spacing: .06em;
+      }
+
+      .event-modal-pre {
+         margin: 0;
+         padding: 12px;
+         background: var(--bg-base);
+         border: 1px solid var(--border-soft);
+         border-radius: 6px;
+         color: var(--text);
+         font-family: var(--font-mono);
+         font-size: 12px;
+         line-height: 1.65;
+         white-space: pre-wrap;
+         overflow-wrap: anywhere;
+      }
+
+      .event-modal-meta {
+         display: flex;
+         flex-wrap: wrap;
+         gap: 8px 18px;
+         color: var(--text-muted);
+         font-size: 12px;
+      }
+
+      .event-modal-meta strong {
+         color: var(--text);
+         font-family: var(--font-mono);
+         font-weight: 500;
+      }
+
       ::-webkit-scrollbar {
          width: 10px;
          height: 10px;
@@ -660,7 +869,6 @@
       }
 
       @media (max-width: 820px) {
-
          .main {
             flex-direction: column;
          }
@@ -682,6 +890,13 @@
             flex-basis: 100%;
          }
 
+         .detail-scroll {
+            padding: 16px 18px 50px;
+         }
+
+         .node-source {
+            max-width: 35%;
+         }
       }
    </style>
 </head>
@@ -689,10 +904,6 @@
 <body>
 
    <div class="app">
-
-      <!-- =====================================================
-         TOP BAR
-      ====================================================== -->
 
       <div class="topbar">
 
@@ -703,13 +914,8 @@
          <div class="search">
 
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-
-               <circle cx="11" cy="11" r="7">
-               </circle>
-
-               <line x1="21" y1="21" x2="16.65" y2="16.65">
-               </line>
-
+               <circle cx="11" cy="11" r="7"></circle>
+               <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
             </svg>
 
             <input id="searchInput" type="text" placeholder="Filter by path, method, or id…" autocomplete="off" />
@@ -719,64 +925,51 @@
          <div class="topbar-spacer"></div>
 
          <select id="limitSelect">
-
-            <option value="50">
-               50 traces
-            </option>
-
-            <option value="100" selected>
-               100 traces
-            </option>
-
-            <option value="200">
-               200 traces
-            </option>
-
-            <option value="500">
-               500 traces
-            </option>
-
+            <option value="50">50 traces</option>
+            <option value="100" selected>100 traces</option>
+            <option value="200">200 traces</option>
+            <option value="500">500 traces</option>
          </select>
 
          <button id="refreshBtn" title="Refresh">
-
             Refresh
-
          </button>
-
-         <!-- DELETE ALL -->
 
          <button id="deleteAllBtn" class="btn-danger" title="Delete all traces">
-
             Delete all
-
          </button>
+         <a class="github-bug-link" href="https://github.com/Traceveil/Traceveil/issues" target="_blank"
+            rel="noopener noreferrer" title="Report a bug on GitHub">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+               <path fill="currentColor" d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56
+         0-.28-.01-1.02-.02-2-3.2.7-3.88-1.54-3.88-1.54-.53-1.34-1.28-1.7-1.28-1.7
+         -1.04-.71.08-.7.08-.7 1.15.08 1.76 1.18 1.76 1.18 1.02 1.75 2.68 1.25
+         3.34.96.1-.74.4-1.25.73-1.54-2.55-.29-5.23-1.28-5.23-5.69
+         0-1.26.45-2.29 1.18-3.1-.12-.29-.51-1.47.11-3.06
+         0 0 .96-.31 3.15 1.18a10.9 10.9 0 0 1 5.74 0c2.19-1.49 3.15-1.18
+         3.15-1.18.62 1.59.23 2.77.11 3.06.73.81 1.18 1.84 1.18 3.1
+         0 4.42-2.69 5.39-5.25 5.68.41.36.78 1.07.78 2.16
+         0 1.56-.01 2.82-.01 3.2 0 .31.21.67.8.56C20.71 21.39 24 17.08 24 12
+         24 5.65 18.35.5 12 .5Z" />
+            </svg>
 
+            <span>Report a bug</span>
+         </a>
       </div>
 
 
       <div class="main">
 
-         <!-- =================================================
-              TRACE LIST
-         ================================================== -->
-
          <div class="list-panel">
 
             <div id="listScroll" class="list-scroll">
-
                <div class="loading">
                   Loading traces…
                </div>
-
             </div>
 
          </div>
 
-
-         <!-- =================================================
-              DETAIL
-         ================================================== -->
 
          <div class="detail-panel">
 
@@ -789,10 +982,7 @@
                   </div>
 
                   <div style="color:var(--text-faint)">
-
-                     Pick a request on the left
-                     to inspect its execution.
-
+                     Pick a request on the left to inspect its execution.
                   </div>
 
                </div>
@@ -806,6 +996,39 @@
    </div>
 
 
+   <!-- =========================================================
+        EVENT DETAIL MODAL
+   ========================================================== -->
+
+   <div id="eventModal" class="event-modal" role="dialog" aria-modal="true" aria-labelledby="eventModalTitle">
+
+      <div class="event-modal-panel">
+
+         <div class="event-modal-header">
+
+            <div class="event-modal-title">
+
+               <span id="eventModalTitle" class="event-type">
+                  Event
+               </span>
+
+               <span id="eventModalLocation" class="event-location"></span>
+
+            </div>
+
+            <button id="eventModalClose" class="event-modal-close" title="Close" aria-label="Close">
+               ×
+            </button>
+
+         </div>
+
+         <div id="eventModalBody" class="event-modal-body"></div>
+
+      </div>
+
+   </div>
+
+
    <script>
 
       (function () {
@@ -813,27 +1036,20 @@
          "use strict";
 
 
-         const API_BASE = "";
+
+         const API_BASE = "{{API_BASE_URL}}";
 
 
          const state = {
 
             traces: [],
-
             selectedId: null,
-
             selectedTraceData: null,
-
             showLines: false,
-
             q: "",
-
             limit: 100,
-
             loadingList: false,
-
             loadingDetail: false,
-
             deleting: false
 
          };
@@ -857,7 +1073,22 @@
                document.getElementById("refreshBtn"),
 
             deleteAllBtn:
-               document.getElementById("deleteAllBtn")
+               document.getElementById("deleteAllBtn"),
+
+            eventModal:
+               document.getElementById("eventModal"),
+
+            eventModalClose:
+               document.getElementById("eventModalClose"),
+
+            eventModalTitle:
+               document.getElementById("eventModalTitle"),
+
+            eventModalLocation:
+               document.getElementById("eventModalLocation"),
+
+            eventModalBody:
+               document.getElementById("eventModalBody")
 
          };
 
@@ -872,13 +1103,11 @@
                .replace(/[&<>"']/g, function (c) {
 
                   return {
-
                      "&": "&amp;",
                      "<": "&lt;",
                      ">": "&gt;",
                      '"': "&quot;",
                      "'": "&#39;"
-
                   }[c];
 
                });
@@ -943,13 +1172,11 @@
             }
 
             return d.toLocaleString(undefined, {
-
                month: "short",
                day: "numeric",
                hour: "2-digit",
                minute: "2-digit",
                second: "2-digit"
-
             });
 
          }
@@ -1068,6 +1295,47 @@
          }
 
 
+         function prettyJson(value) {
+
+            if (value == null) {
+               return "";
+            }
+
+            if (typeof value === "string") {
+
+               try {
+
+                  return JSON.stringify(
+                     JSON.parse(value),
+                     null,
+                     2
+                  );
+
+               } catch (e) {
+
+                  return value;
+
+               }
+
+            }
+
+            try {
+
+               return JSON.stringify(
+                  value,
+                  null,
+                  2
+               );
+
+            } catch (e) {
+
+               return String(value);
+
+            }
+
+         }
+
+
          /* =====================================================
             API
          ===================================================== */
@@ -1151,10 +1419,6 @@
             }
 
 
-            /*
-             * Some DELETE endpoints return 204.
-             */
-
             if (res.status === 204) {
                return null;
             }
@@ -1205,9 +1469,15 @@
                }
 
 
+               /*
+                * New endpoint:
+                *
+                * GET /traceveil/api
+                */
+
                const data =
                   await apiGet(
-                     `/api/traces?${params.toString()}`
+                     `?${params.toString()}`
                   );
 
 
@@ -1220,11 +1490,6 @@
                state.loadingList =
                   false;
 
-
-               /*
-                * If selected trace disappeared,
-                * clear selection.
-                */
 
                if (
                   state.selectedId &&
@@ -1301,14 +1566,14 @@
 
             try {
 
+               /*
+                * DELETE /traceveil/api/{request_id}
+                */
+
                await apiDelete(
-                  `/api/traces/${encodeURIComponent(id)}`
+                  `/${encodeURIComponent(id)}`
                );
 
-
-               /*
-                * Clear current selection.
-                */
 
                if (
                   String(state.selectedId) ===
@@ -1373,10 +1638,6 @@
             }
 
 
-            /*
-             * Second confirmation for destructive action.
-             */
-
             const second =
                window.confirm(
                   "Are you absolutely sure?\n\nDelete all stored traces?"
@@ -1398,9 +1659,11 @@
 
             try {
 
-               await apiDelete(
-                  "/api/traces"
-               );
+               /*
+                * DELETE /traceveil/api
+                */
+
+               await apiDelete("");
 
 
                state.selectedId =
@@ -1488,9 +1751,13 @@
 
             try {
 
+               /*
+                * GET /traceveil/api/{request_id}
+                */
+
                const data =
                   await apiGet(
-                     `/api/traces/${encodeURIComponent(id)}`
+                     `/${encodeURIComponent(id)}`
                   );
 
 
@@ -1524,11 +1791,8 @@
 
                      <div>
 
-                        <button
-                           id="retryDetailBtn">
-
+                        <button id="retryDetailBtn">
                            Retry
-
                         </button>
 
                      </div>
@@ -1573,11 +1837,8 @@
 
                   <div>
 
-                     <button
-                        id="retryListBtn">
-
+                     <button id="retryListBtn">
                         Retry
-
                      </button>
 
                   </div>
@@ -1701,14 +1962,11 @@
                         t.status_code &&
                         t.status_code >= 500
                      )
-
                      ? "var(--red)"
-
                      : (
                         t.status_code &&
                         t.status_code >= 400
                      )
-
                         ? "var(--amber)"
                         : "var(--green)";
 
@@ -1734,9 +1992,7 @@
                )}
                      </span>
 
-                     <span
-                        class="pill ${pillClass}"
-                     >
+                     <span class="pill ${pillClass}">
                         ${t.status_code ?? "—"}
                      </span>
 
@@ -1844,11 +2100,8 @@
 
 
             const root = {
-
                type: "root",
-
                children: []
-
             };
 
 
@@ -1875,10 +2128,6 @@
                );
 
 
-               /*
-                * Function call opens a frame.
-                */
-
                if (
                   node.type === "call"
                ) {
@@ -1888,11 +2137,6 @@
                   );
 
                }
-
-
-               /*
-                * Return closes a frame.
-                */
 
                else if (
                   node.type === "return" &&
@@ -1907,6 +2151,328 @@
 
 
             return root.children;
+
+         }
+
+
+         /* =====================================================
+            EVENT MODAL
+         ===================================================== */
+
+         function openEventModal(node) {
+
+            const data =
+               node.data || {};
+
+
+            el.eventModalTitle.textContent =
+               String(
+                  node.type ||
+                  "event"
+               ).toUpperCase();
+
+
+            el.eventModalLocation.textContent =
+               `${shortFile(node.file)}:${node.line}`;
+
+
+            let body = "";
+
+
+            body += `
+
+               <div class="event-modal-section">
+
+                  <div class="event-modal-label">
+                     Event
+                  </div>
+
+                  <div class="event-modal-meta">
+
+                     <span>
+                        sequence
+                        <strong>
+                           ${escapeHtml(node.seq)}
+                        </strong>
+                     </span>
+
+                     <span>
+                        function
+                        <strong>
+                           ${escapeHtml(node.func || "–")}
+                        </strong>
+                     </span>
+
+                     <span>
+                        time
+                        <strong>
+                           ${escapeHtml(fmtMs(node.ts_ms))}
+                        </strong>
+                     </span>
+
+                     <span>
+                        file
+                        <strong>
+                           ${escapeHtml(node.file || "–")}
+                        </strong>
+                     </span>
+
+                     <span>
+                        line
+                        <strong>
+                           ${escapeHtml(node.line ?? "–")}
+                        </strong>
+                     </span>
+
+                  </div>
+
+               </div>
+
+            `;
+
+
+            if (data.source != null) {
+
+               body += `
+
+                  <div class="event-modal-section">
+
+                     <div class="event-modal-label">
+                        Source
+                     </div>
+
+                     <pre class="event-modal-pre">${escapeHtml(
+                  data.source
+               )}</pre>
+
+                  </div>
+
+               `;
+
+            }
+
+
+            if (
+               data.locals &&
+               Object.keys(data.locals).length
+            ) {
+
+               body += `
+
+                  <div class="event-modal-section">
+
+                     <div class="event-modal-label">
+                        Locals
+                     </div>
+
+                     <pre class="event-modal-pre">${escapeHtml(
+                  prettyJson(data.locals)
+               )}</pre>
+
+                  </div>
+
+               `;
+
+            }
+
+
+            if (
+               data.globals &&
+               Object.keys(data.globals).length
+            ) {
+
+               body += `
+
+                  <div class="event-modal-section">
+
+                     <div class="event-modal-label">
+                        Globals
+                     </div>
+
+                     <pre class="event-modal-pre">${escapeHtml(
+                  prettyJson(data.globals)
+               )}</pre>
+
+                  </div>
+
+               `;
+
+            }
+
+
+            if (data.args) {
+
+               body += `
+
+                  <div class="event-modal-section">
+
+                     <div class="event-modal-label">
+                        Arguments
+                     </div>
+
+                     <pre class="event-modal-pre">${escapeHtml(
+                  prettyJson(data.args)
+               )}</pre>
+
+                  </div>
+
+               `;
+
+            }
+
+
+            if (data.return_value != null) {
+
+               body += `
+
+                  <div class="event-modal-section">
+
+                     <div class="event-modal-label">
+                        Return value
+                     </div>
+
+                     <pre class="event-modal-pre">${escapeHtml(
+                  data.return_value
+               )}</pre>
+
+                  </div>
+
+               `;
+
+            }
+
+
+            if (data.exc_type || data.exc_value) {
+
+               body += `
+
+                  <div class="event-modal-section">
+
+                     <div class="event-modal-label">
+                        Exception
+                     </div>
+
+                     <pre class="event-modal-pre">${escapeHtml(
+                  [
+                     data.exc_type,
+                     data.exc_value
+                  ]
+                     .filter(Boolean)
+                     .join(": ")
+               )}</pre>
+
+                  </div>
+
+               `;
+
+            }
+
+
+            if (
+               data.condition ||
+               data.result ||
+               data.landed_at != null
+            ) {
+
+               body += `
+
+                  <div class="event-modal-section">
+
+                     <div class="event-modal-label">
+                        Branch
+                     </div>
+
+                     <pre class="event-modal-pre">${escapeHtml(
+                  prettyJson({
+                     condition: data.condition,
+                     result: data.result,
+                     landed_at: data.landed_at
+                  })
+               )}</pre>
+
+                  </div>
+
+               `;
+
+            }
+
+
+            /*
+             * Show any remaining fields that are not already
+             * rendered by the dedicated sections above.
+             */
+
+            const knownFields = new Set([
+               "source",
+               "locals",
+               "globals",
+               "args",
+               "return_value",
+               "exc_type",
+               "exc_value",
+               "condition",
+               "result",
+               "landed_at"
+            ]);
+
+
+            const remaining =
+               Object.fromEntries(
+                  Object.entries(data)
+                     .filter(
+                        ([key]) =>
+                           !knownFields.has(key)
+                     )
+               );
+
+
+            if (Object.keys(remaining).length) {
+
+               body += `
+
+                  <div class="event-modal-section">
+
+                     <div class="event-modal-label">
+                        Additional data
+                     </div>
+
+                     <pre class="event-modal-pre">${escapeHtml(
+                  prettyJson(remaining)
+               )}</pre>
+
+                  </div>
+
+               `;
+
+            }
+
+
+            el.eventModalBody.innerHTML =
+               body;
+
+
+            el.eventModal.classList.add(
+               "is-visible"
+            );
+
+
+            document.body.classList.add(
+               "modal-open"
+            );
+
+         }
+
+
+         function closeEventModal() {
+
+            el.eventModal.classList.remove(
+               "is-visible"
+            );
+
+
+            document.body.classList.remove(
+               "modal-open"
+            );
 
          }
 
@@ -1982,23 +2548,23 @@
 
             return `
 
-               <span
-                  class="branch-result ${resultClass}"
-               >
+               <span class="branch-result ${resultClass}">
                   ${icon} ${label}
                </span>
 
-               <span class="branch-condition">
-                  ${escapeHtml(
-               condition
-            )}
+               <span
+                  class="branch-condition"
+                  title="${escapeHtml(condition)}"
+               >
+                  ${escapeHtml(condition)}
                </span>
 
                <span class="branch-landed">
-                  → line
-                  ${escapeHtml(
-               landed
-            )}
+                  → line ${escapeHtml(landed)}
+               </span>
+
+               <span class="node-ts">
+                  ${fmtMs(node.ts_ms)}
                </span>
 
             `;
@@ -2031,29 +2597,24 @@
                return `
 
                   <span class="node-func">
-                     ${escapeHtml(
-                  node.func
-               )}()
+                     ${escapeHtml(node.func)}()
                   </span>
 
                   <span class="node-loc">
-                     ${escapeHtml(
-                  loc
-               )}
+                     ${escapeHtml(loc)}
                   </span>
 
-                  <span class="node-data">
+                  <span
+                     class="node-data event-data-clickable"
+                     title="Click to view full event"
+                  >
                      ${escapeHtml(
-                  fmtKeyValues(
-                     data.args
-                  )
+                  fmtKeyValues(data.args)
                )}
                   </span>
 
                   <span class="node-ts">
-                     ${fmtMs(
-                  node.ts_ms
-               )}
+                     ${fmtMs(node.ts_ms)}
                   </span>
 
                `;
@@ -2067,14 +2628,23 @@
 
             if (node.type === "line") {
 
-               const globalsWithPrefix = Object.fromEntries(
-                  Object.entries(data.globals || {}).map(([k, v]) => [`global:${k}`, v])
-               );
+               const globalsWithPrefix =
+                  Object.fromEntries(
+                     Object.entries(
+                        data.globals || {}
+                     ).map(
+                        ([k, v]) =>
+                           [`global:${k}`, v]
+                     )
+                  );
 
-               const combinedVars = fmtKeyValues({
-                  ...(data.locals || {}),
-                  ...globalsWithPrefix
-               });
+
+               const combinedVars =
+                  fmtKeyValues({
+                     ...(data.locals || {}),
+                     ...globalsWithPrefix
+                  });
+
 
                return `
 
@@ -2083,11 +2653,21 @@
                   </span>
 
                   ${data.source
-                     ? `<span class="node-source">${escapeHtml(data.source)}</span>`
+                     ? `
+                           <span
+                              class="node-source"
+                              title="${escapeHtml(data.source)}"
+                           >
+                              ${escapeHtml(data.source)}
+                           </span>
+                        `
                      : ""
                   }
 
-                  <span class="node-data">
+                  <span
+                     class="node-data event-data-clickable"
+                     title="Click to view full event"
+                  >
                      ${escapeHtml(combinedVars)}
                   </span>
 
@@ -2129,16 +2709,17 @@
                      return
                   </span>
 
-                  <span class="node-data">
+                  <span
+                     class="node-data event-data-clickable"
+                     title="Click to view full event"
+                  >
                      ${escapeHtml(
                   data.return_value ?? ""
                )}
                   </span>
 
                   <span class="node-ts">
-                     ${fmtMs(
-                  node.ts_ms
-               )}
+                     ${fmtMs(node.ts_ms)}
                   </span>
 
                `;
@@ -2157,22 +2738,21 @@
                return `
 
                   <span class="node-func">
-
                      ⚠
                      ${escapeHtml(
                   data.exc_type ||
                   "Exception"
                )}
-
                   </span>
 
                   <span class="node-loc">
-                     ${escapeHtml(
-                  loc
-               )}
+                     ${escapeHtml(loc)}
                   </span>
 
-                  <span class="node-data">
+                  <span
+                     class="node-data event-data-clickable"
+                     title="Click to view full event"
+                  >
                      ${escapeHtml(
                   data.exc_value ||
                   ""
@@ -2180,9 +2760,7 @@
                   </span>
 
                   <span class="node-ts">
-                     ${fmtMs(
-                  node.ts_ms
-               )}
+                     ${fmtMs(node.ts_ms)}
                   </span>
 
                `;
@@ -2203,18 +2781,17 @@
             )}
                </span>
 
-               <span class="node-data">
+               <span
+                  class="node-data event-data-clickable"
+                  title="Click to view full event"
+               >
                   ${escapeHtml(
-               JSON.stringify(
-                  data
-               )
+               JSON.stringify(data)
             )}
                </span>
 
                <span class="node-ts">
-                  ${fmtMs(
-               node.ts_ms
-            )}
+                  ${fmtMs(node.ts_ms)}
                </span>
 
             `;
@@ -2306,6 +2883,38 @@
 
 
             /*
+             * Clicking the event opens the full event data.
+             *
+             * If the row contains children, clicking the row's
+             * normal area still toggles the tree. Clicking the
+             * actual data/source opens the modal.
+             */
+
+            const dataElements =
+               row.querySelectorAll(
+                  ".event-data-clickable, .node-source"
+               );
+
+
+            dataElements.forEach(
+               dataElement => {
+
+                  dataElement.addEventListener(
+                     "click",
+                     ev => {
+
+                        ev.stopPropagation();
+
+                        openEventModal(node);
+
+                     }
+                  );
+
+               }
+            );
+
+
+            /*
              * Branch explanation.
              */
 
@@ -2369,9 +2978,7 @@
                detail.innerHTML = `
 
                   <strong>
-                     ${escapeHtml(
-                  explanation
-               )}
+                     ${escapeHtml(explanation)}
                   </strong>
 
                `;
@@ -2563,16 +3170,12 @@
                <div class="req-header">
 
                   <span class="method">
-                     ${escapeHtml(
-               r.method
-            )}
+                     ${escapeHtml(r.method)}
                   </span>
 
                   <span class="path">
 
-                     ${escapeHtml(
-               r.path
-            )}
+                     ${escapeHtml(r.path)}
 
                      ${r.query_string
                   ? "?" +
@@ -2599,61 +3202,41 @@
                <div class="req-sub">
 
                   <span>
-
                      id
-
                      <b>
-                        ${escapeHtml(
-                  r.id
-               )}
+                        ${escapeHtml(r.id)}
                      </b>
-
                   </span>
 
                   <span>
                      ${escapeHtml(
-                  fmtTime(
-                     r.started_at
-                  )
+                  fmtTime(r.started_at)
                )}
                   </span>
 
                   <span>
-
                      duration
-
                      <b>
-                        ${fmtMs(
-                  r.duration_ms
-               )}
+                        ${fmtMs(r.duration_ms)}
                      </b>
-
                   </span>
 
                   <span>
-
                      from
-
                      <b>
                         ${escapeHtml(
-                  r.remote_addr ||
-                  "–"
+                  r.remote_addr || "–"
                )}
                      </b>
-
                   </span>
 
                   <span>
-
                      events
-
                      <b>
                         ${r.event_count ??
-               (data.events || [])
-                  .length
+               (data.events || []).length
                }
                      </b>
-
                   </span>
 
                </div>
@@ -2661,19 +3244,10 @@
 
                ${r.exception
                   ? `
-
-                        <div
-                           class="banner banner--exc"
-                        >
-
+                        <div class="banner banner--exc">
                            ⚠ Unhandled exception:
-
-                           ${escapeHtml(
-                     r.exception
-                  )}
-
+                           ${escapeHtml(r.exception)}
                         </div>
-
                      `
                   : ""
                }
@@ -2681,17 +3255,10 @@
 
                ${r.truncated
                   ? `
-
-                        <div
-                           class="banner banner--trunc"
-                        >
-
+                        <div class="banner banner--trunc">
                            Trace truncated —
-                           this request hit
-                           the event cap.
-
+                           this request hit the event cap.
                         </div>
-
                      `
                   : ""
                }
@@ -2733,8 +3300,6 @@
                      Collapse all
                   </button>
 
-
-                  <!-- DELETE SELECTED -->
 
                   <button
                      class="btn-ghost btn-danger"
@@ -2895,7 +3460,53 @@
 
 
          /* =====================================================
-            EVENTS
+            MODAL EVENTS
+         ===================================================== */
+
+         el.eventModalClose.addEventListener(
+            "click",
+            closeEventModal
+         );
+
+
+         el.eventModal.addEventListener(
+            "click",
+            ev => {
+
+               if (
+                  ev.target ===
+                  el.eventModal
+               ) {
+
+                  closeEventModal();
+
+               }
+
+            }
+         );
+
+
+         document.addEventListener(
+            "keydown",
+            ev => {
+
+               if (
+                  ev.key === "Escape" &&
+                  el.eventModal.classList.contains(
+                     "is-visible"
+                  )
+               ) {
+
+                  closeEventModal();
+
+               }
+
+            }
+         );
+
+
+         /* =====================================================
+            SEARCH / CONTROLS
          ===================================================== */
 
          const debouncedSearch =
@@ -2938,19 +3549,11 @@
          );
 
 
-         /*
-          * Refresh ONLY when clicked.
-          */
-
          el.refreshBtn.addEventListener(
             "click",
             loadTraces
          );
 
-
-         /*
-          * Delete all.
-          */
 
          el.deleteAllBtn.addEventListener(
             "click",
@@ -2958,9 +3561,9 @@
          );
 
 
-         /*
-          * Initial page load.
-          */
+         /* =====================================================
+            INITIAL LOAD
+         ===================================================== */
 
          loadTraces();
 

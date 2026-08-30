@@ -6,6 +6,7 @@ from app.api.decorator import router as decorator_api_router
 from app.api.sensitive import router as secrets_api_router
 from config import get_settings
 from fastapi import FastAPI, HTTPException
+from middlewares import RateLimitMiddleware
 
 from traceveil import TraceStore, install_fastapi
 
@@ -18,9 +19,7 @@ store = TraceStore(
     trace_encryption_key=settings.trace_encryption_key,
 )
 
-# sample=lambda scope: True traces every request. In real use, gate this, e.g.:
-#   sample=lambda scope: dict(scope["headers"]).get(b"x-trace") == b"1"
-install_fastapi(
+bypass_paths = install_fastapi(
     app,
     store,
     ignore_paths=[
@@ -32,6 +31,10 @@ install_fastapi(
     trace_roots=[os.path.dirname(__file__)],
 )
 
+app.add_middleware(
+    RateLimitMiddleware,
+    bypass_paths=[bypass_paths],
+)
 
 USERS = {1: {"name": "Ada", "member": True}, 2: {"name": "Grace", "member": False}}
 
