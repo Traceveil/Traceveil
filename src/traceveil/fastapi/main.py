@@ -157,7 +157,7 @@ def configure_traceveil(
         middleware.
 
     Example:
-        >>> bypass_traceveil = install_fastapi(app, store)
+        >>> bypass_traceveil = configure_traceveil(app, store)
         >>>
         >>> bypass_traceveil("/traceveil")
         True

@@ -99,7 +99,7 @@ def save_trace(
     )
 
 
-def test_install_fastapi_registers_routes_and_traces_application_requests(
+def test_configure_traceveil_registers_routes_and_traces_application_requests(
     tmp_path: Path,
 ):
     app = FastAPI()
@@ -172,7 +172,7 @@ def test_install_fastapi_registers_routes_and_traces_application_requests(
     assert trace["events"]
 
 
-def test_install_fastapi_does_not_trace_traceveil_requests(tmp_path: Path):
+def test_configure_traceveil_does_not_trace_traceveil_requests(tmp_path: Path):
     app = FastAPI()
     store = make_store(tmp_path)
 
@@ -267,7 +267,7 @@ def test_trace_router_returns_404_for_missing_trace(tmp_path: Path):
     assert response.json()["detail"] == "Trace not found"
 
 
-def test_install_fastapi_serves_dashboard_assets(tmp_path: Path):
+def test_configure_traceveil_serves_dashboard_assets(tmp_path: Path):
     app = FastAPI()
     store = make_store(tmp_path)
 
@@ -329,7 +329,7 @@ def test_asgi_tracing_middleware_saves_exceptions_and_resets_context():
     assert buffer.request_id == meta["id"]
 
 
-def test_install_fastapi_bypass_traceveil_returns_false_when_dev_mode_is_disabled():
+def test_configure_traceveil_bypass_traceveil_returns_false_when_dev_mode_is_disabled():
     app = FastAPI()
     store = RecordingStore(dev_mode=False)
 
@@ -341,7 +341,7 @@ def test_install_fastapi_bypass_traceveil_returns_false_when_dev_mode_is_disable
     assert response.status_code == 404
 
 
-def test_install_fastapi_registers_traceveil_routes_and_returns_bypass_traceveil(
+def test_configure_traceveil_registers_traceveil_routes_and_returns_bypass_traceveil(
     tmp_path: Path,
 ):
     app = FastAPI()
@@ -367,7 +367,7 @@ def test_install_fastapi_registers_traceveil_routes_and_returns_bypass_traceveil
     assert client.get("/traceveil/api").json() == []
 
 
-def test_install_fastapi_registers_traceveil_services_and_returns_bypass_traceveil(
+def test_configure_traceveil_registers_traceveil_services_and_returns_bypass_traceveil(
     tmp_path: Path,
 ):
     app = FastAPI()

@@ -55,6 +55,21 @@ class TraceveilAPI:
         self.router = APIRouter()
         self._register_routes()
 
+    def _prepare_trace_reesponse(self, request: Request) -> TraceResponse:
+        return TraceResponse(
+            id=request.id,
+            method=request.method,
+            path=request.path,
+            query_string=request.query_string,
+            remote_addr=request.remote_addr,
+            started_at=request.started_at,
+            duration_ms=request.duration_ms,
+            status_code=request.status_code,
+            exception=request.exception,
+            event_count=request.event_count,
+            truncated=request.truncated,
+        )
+
     def _register_routes(self) -> None:
         self.router.add_api_route(
             "",
@@ -119,22 +134,7 @@ class TraceveilAPI:
 
             requests = query.order_by(Request.started_at.desc()).limit(limit).all()
 
-            return [
-                TraceResponse(
-                    id=request.id,
-                    method=request.method,
-                    path=request.path,
-                    query_string=request.query_string,
-                    remote_addr=request.remote_addr,
-                    started_at=request.started_at,
-                    duration_ms=request.duration_ms,
-                    status_code=request.status_code,
-                    exception=request.exception,
-                    event_count=request.event_count,
-                    truncated=request.truncated,
-                )
-                for request in requests
-            ]
+            return [self._prepare_trace_reesponse(request) for request in requests]
 
     def delete_all_traces(self) -> DeleteAllTracesResponse:
         """Delete all captured request traces."""
@@ -167,19 +167,7 @@ class TraceveilAPI:
             ]
 
             return TraceDetailResponse(
-                request=TraceResponse(
-                    id=request.id,
-                    method=request.method,
-                    path=request.path,
-                    query_string=request.query_string,
-                    remote_addr=request.remote_addr,
-                    started_at=request.started_at,
-                    duration_ms=request.duration_ms,
-                    status_code=request.status_code,
-                    exception=request.exception,
-                    event_count=request.event_count,
-                    truncated=request.truncated,
-                ),
+                request=self._prepare_trace_reesponse(request),
                 events=events,
             )
 
