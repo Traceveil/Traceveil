@@ -57,6 +57,18 @@ async def load_user(user_id):
     return USERS.get(user_id)
 
 
+# Synchronous endpoint
+@app.post("/sync/process")
+def process_data(user_id: int = 1, price: float = 100) -> dict:
+    DEFAULT_RESPONSE = {
+        "status": "success",
+        "message": "Processed successfully",
+        "code": 200,
+        "data": {},
+    }
+    return {**DEFAULT_RESPONSE, "data": {"user_id": user_id, "price": price}}
+
+
 @app.get("/checkout")
 async def checkout(user_id: int = 1, price: float = 100):
 

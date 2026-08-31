@@ -392,9 +392,9 @@ class RequestTracer:
     prevents values associated with sensitive names such as passwords,
     tokens, API keys, and credentials from being stored in the trace.
 
-    Tracing is restricted to the configured application roots and can
-    be limited by disabling line or branch capture and by setting a
-    maximum event count.
+    Tracing is installed process-wide (see ``enable()``) and restricted to
+    the configured application roots. It can be limited by disabling line
+    or branch capture and by setting a maximum event count.
     """
 
     def __init__(
@@ -424,7 +424,9 @@ class RequestTracer:
         self.diff_locals = diff_locals
         self.max_events = max_events
 
-        self._thread_state = threading.local()
+        # self._thread_state = threading.local()
+        self._installed = False
+        self._install_lock = threading.Lock()
 
         self._file_index = _FileIndex()
 
@@ -433,29 +435,55 @@ class RequestTracer:
         self._last_snapshot: dict[int, dict] = {}
 
     def enable(self):
-        """Enable tracing for the current thread.
+        """Install this tracer, process-wide, once.
 
-        Nested calls are reference-counted so tracing remains active until
-        the matching number of ``disable()`` calls has been made.
+        ``sys.settrace`` is fundamentally per-thread -- there's no way to
+        reach a thread from outside it. The previous version of this method
+        reference-counted ``sys.settrace`` on/off on whatever thread called
+        it, which is correct for the event-loop thread handling async
+        routes, but never reaches the separate worker threads FastAPI/
+        Starlette dispatch sync ``def`` route bodies onto (via AnyIO's
+        ``to_thread.run_sync``) -- ``sys.settrace`` was simply never turned
+        on there.
+
+        ``threading.settrace()`` fixes that: it installs the trace function
+        on every thread the process creates from this point forward,
+        including those worker threads. This needs to happen before a
+        worker thread is created, not per-request after the fact, which is
+        why this is now a one-time install rather than a per-request
+        toggle -- calling it again is a cheap no-op.
+
+        The ``_trace`` callback itself remains the real per-request gate:
+        it already bails out immediately via ``current_buffer.get() is
+        None`` whenever nothing is actively being traced on that thread at
+        that moment (contextvars propagate correctly into AnyIO worker
+        threads, so this still resolves correctly even though
+        ``sys.settrace`` itself has no concept of "this specific request").
         """
-        count = getattr(self._thread_state, "count", 0)
+        if self._installed:
+            return
 
-        if count == 0:
+        with self._install_lock:
+            if self._installed:
+                return
+
+            self._installed = True
             sys.settrace(self._trace)
-
-        self._thread_state.count = count + 1
+            threading.settrace(self._trace)
 
     def disable(self):
-        """Disable tracing for the current thread.
+        """No-op, kept only so existing enable()/disable() call sites (e.g.
+        the ASGI middleware's per-request pair) don't need to change.
 
-        Tracing is removed only when the corresponding enable/disable
-        reference count reaches zero.
+        Actually turning ``sys.settrace`` off per-request is no longer
+        correct: worker threads are pooled and reused across many
+        requests, so disabling tracing after one request would silently
+        stop tracing every future request that happens to land on the same
+        thread. Tracing now stays installed for the life of the process --
+        ``current_buffer`` being unset between requests is what actually
+        stops events from being recorded, not this.
         """
-        count = max(getattr(self._thread_state, "count", 0) - 1, 0)
-        self._thread_state.count = count
-
-        if count == 0:
-            sys.settrace(None)
+        return
 
     def _in_scope(self, filename: str) -> bool:
         """Return whether a source file should be traced.
