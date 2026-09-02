@@ -1,0 +1,105 @@
+Traceveil is a development-focused request tracing tool for Python web applications.
+
+The name **Traceveil** combines **trace** and **veil**. Traceveil lets you look inside a request and understand what happened during its execution while placing a protective veil over sensitive information captured during debugging.
+
+Traceveil records request execution details so you can inspect function calls, source lines, branch outcomes, return values, exceptions, and selected application state.
+
+<Warning>
+  Traceveil is designed for development and debugging. Do not expose `/traceveil` or `/traceveil/api` to untrusted users.
+</Warning>
+
+## What Traceveil does
+
+When a request is traced, Traceveil records information about its execution and stores the resulting trace in a database.
+
+A trace can contain:
+
+* Request method and path
+* Query string
+* Response status code
+* Request duration
+* Function calls
+* Source-code lines
+* Branch outcomes
+* Return values
+* Exceptions
+* Selected local and global state
+* Execution events
+
+Traceveil makes it easier to answer questions such as:
+
+* What happened during this request?
+* Which function produced this value?
+* Where did an exception occur?
+* Which branch of the application executed?
+* What values were returned?
+* How long did the request take?
+
+## Sensitive data handling
+
+Traceveil is designed to provide detailed debugging information without intentionally storing common secrets in plain text.
+
+Known-sensitive values, such as passwords, API keys, tokens, and authorization-related values, are redacted before they are captured.
+
+The remaining trace data is encrypted before being persisted to the database using the configured Fernet encryption key.
+
+This provides two layers of protection:
+
+* **Redaction** prevents known-sensitive values from being captured.
+* **Encryption** protects stored request and event data if the database is accessed directly.
+
+For example, a request trace may contain application values while sensitive fields appear in their redacted form in the Traceveil dashboard.
+
+![Example of a Traceveil request trace with sensitive values redacted](/images/traceveil-redacted-trace.png)
+
+<Note>
+  Encryption protects stored trace data, while redaction reduces the amount of sensitive information captured in the first place.
+</Note>
+
+
+## Current support
+
+Traceveil currently supports:
+
+* **Asynchronous FastAPI endpoints**
+* **SQLite through SQLAlchemy**
+* **Encrypted trace storage**
+* **Sensitive-value redaction**
+
+Upcoming releases are planned to add:
+
+* Cloud dashboard hosting
+* Flask and Django integrations
+* **PostgreSQL** for local or self-hosted deployments
+* **Supabase** through a Supabase database URI
+
+
+<CardGroup cols={2}>
+  <Card title="FastAPI Quickstart" icon="rocket" href="/quickstart"> Add Traceveil to a FastAPI application and start inspecting requests. </Card>
+
+  <Card title="Use Cases" icon="lightbulb" href="/use-cases"> See where request-level execution tracing can help during development. </Card>
+
+  <Card title="Comparison" icon="scale-balanced" href="/comparison"> Understand how Traceveil differs from traditional logging and debugging. </Card>
+
+  <Card title="Testing" icon="flask-vial" href="/testing"> Learn how Traceveil's tracing and storage behavior can be tested. </Card>
+</CardGroup>
+
+
+## Found a bug?
+
+Traceveil is actively being developed, and you may encounter bugs or unexpected behavior.
+
+If you find a bug, unexpected behavior, or have a feature request, please report it on GitHub:
+
+<Card title="Report an issue on GitHub" icon="github" href="https://github.com/Traceveil/Traceveil/issues/new"> Open a GitHub issue and help us improve Traceveil. </Card>
+
+When reporting an issue, please include as much relevant information as possible:
+
+* Python version
+* Framework version
+* Traceveil version
+* The request or behavior that caused the issue
+* Relevant error messages or traceback
+* A minimal reproduction, if possible
+
+Your reports help improve Traceveil and make it more reliable for other developers.

@@ -1,0 +1,290 @@
+import TraceStore from "/shared/trace-store.mdx";
+
+Traceveil currently supports tracing **asynchronous FastAPI endpoints**.
+
+This guide covers installing Traceveil, configuring encrypted trace storage, integrating Traceveil with FastAPI, and bypassing Traceveil's own routes from application middleware.
+
+## Before you begin
+
+You need:
+
+* Python 3.14 or newer
+* A FastAPI application
+* Traceveil installed in your environment
+* A Fernet encryption key
+
+<Card title="Understand tracing" icon="route" href="/concepts/tracing">
+    Learn what a Traceveil trace contains and how requests move through the tracing lifecycle.
+</Card>
+
+## Install `Traceveil` Package
+
+Install the FastAPI integration using your preferred Python package manager.
+
+<CodeGroup>
+    ```bash pip
+    pip install "traceveil[fastapi]"
+    ```
+
+    ```bash uv
+    uv add --dev "traceveil[fastapi]"
+    ```
+
+    ```bash poetry
+    poetry add --group dev "traceveil[fastapi]"
+    ```
+</CodeGroup>
+
+<TraceStore/>
+
+## Configure FastAPI
+
+Add Traceveil to your FastAPI application using `configure_traceveil`:
+
+```python id="x6z2qk"
+import os
+
+from fastapi import FastAPI
+
+from traceveil import TraceStore
+from traceveil.fastapi import configure_traceveil
+
+app = FastAPI()
+
+store = TraceStore(...)
+
+bypass_traceveil = configure_traceveil(
+    app,
+    store,
+    trace_roots=[os.path.dirname(__file__)],
+    sample=lambda scope: True,
+)
+```
+
+### `configure_traceveil` parameters
+
+<ParamField path="app" type="FastAPI" required>
+    The FastAPI application to integrate with Traceveil.
+
+    Traceveil registers its dashboard and trace-management API routes on this application and installs the request tracing middleware when development mode is enabled.
+</ParamField>
+
+<ParamField path="store" type="TraceStore" required>
+    The `TraceStore` instance used to persist captured request traces.
+
+    - Configure the store separately and pass the same instance to `configure_traceveil`.
+</ParamField>
+
+<ParamField path="trace_roots" type="list[str]" default="['.']">
+    Directories containing application source code that Traceveil should consider when collecting execution information.
+
+    For a typical application:
+
+    ```python
+    trace_roots=[os.path.dirname(__file__)]
+    ```
+</ParamField>
+
+<ParamField path="sample" type="Callable" default="lambda scope: True">
+    A function that determines whether an incoming request should be traced.
+
+    <Accordion title="Request Sampling Function" icon="route">
+        The `sample` function receives the ASGI scope for each incoming request and returns `True` to trace the request or `False` to skip tracing.
+
+        For example, to trace only requests to `/users`:
+
+        ```python
+        def sample(scope):
+            return scope.get("path") == "/users"
+        ```
+
+        With this configuration, only requests containing the `x-trace: 1` header are traced.
+
+        <Info>
+            Use request sampling when tracing every request is unnecessary. Sampling can help reduce the runtime overhead and amount of trace data collected.
+        </Info>
+    </Accordion>
+
+
+</ParamField>
+
+<ParamField path="ignore_paths" type="list[str]" default="[]">
+    Request paths that should be excluded from tracing.
+
+    <Accordion title="Recommended FastAPI configuration" icon="route">
+
+        FastAPI applications commonly exclude automatically generated documentation routes:
+
+        ```python
+        ignore_paths=[
+            app.docs_url,
+            app.openapi_url,
+            app.redoc_url,
+            app.swagger_ui_oauth2_redirect_url,
+        ]
+        ```
+    </Accordion>
+    <Info>
+        Traceveil automatically excludes its own routes, including:
+
+        ```text
+        /traceveil
+        /traceveil/api
+        /traceveil/api/<request_id>
+        ```
+
+        This prevents Traceveil from recording its own dashboard and API requests as application traces.
+    </Info>
+
+</ParamField>
+
+<ParamField path="capture_lines" type="boolean" default="true">
+    Controls whether Traceveil captures individual source-code line execution events during tracing.
+
+    When enabled, Traceveil records the source lines executed during a request, providing more detailed information about the request's execution flow.
+
+    <Tip>
+        Disabling line capture can reduce the amount of trace data collected and the overhead associated with recording individual line events.
+    </Tip>
+
+</ParamField>
+
+
+<ParamField path="max_events" type="int" default="5000">
+    The maximum number of execution events captured for a single request.
+
+    When the configured limit is reached, Traceveil stops collecting additional events and marks the trace as **truncated**.
+
+    <Tip>A higher limit allows more execution information to be captured but can increase memory usage and the amount of data stored for each request.</Tip>
+</ParamField>
+
+### Return value
+
+<ResponseField name="bypass_traceveil" type="Callable[[str], bool]">
+    A callable that returns `True` when the given request path belongs to Traceveil and should bypass main application middleware such as rate limiting or authentication.
+
+    <Accordion title="Example usage" icon="route">
+        The `bypass_traceveil` function can be used in your application middleware to skip processing Traceveil's own routes.
+
+        For example, a rate-limiting middleware can use `bypass_traceveil` to avoid applying rate limits to Traceveil's dashboard and API routes.
+
+        ```python
+        if bypass_traceveil(path):
+            # Skip rate limiting for Traceveil routes
+            await self.app(scope, receive, send)
+            return
+        ```
+
+        Output of `bypass_traceveil` for various paths:
+
+        ```python
+        bypass_traceveil("/traceveil")         # True
+        bypass_traceveil("/traceveil-go")      # False -> Not a Traceveil route
+        bypass_traceveil("/traceveil/api")     # True
+        bypass_traceveil("/traceveil/api/123") # True
+        bypass_traceveil("/users")             # False
+        ```
+    </Accordion>
+
+</ResponseField>
+
+
+## Start your application
+
+Start your FastAPI application with:
+
+```powershell
+uv run fastapi dev --reload
+```
+
+Send a request to one of your application endpoints.
+
+When a request is traced, Traceveil adds an `x-trace-id` response header containing the ID of the captured trace.
+
+## Open the Traceveil dashboard
+
+The Traceveil dashboard is available at:
+
+```
+http://127.0.0.1:8000/traceveil
+```
+
+The dashboard allows you to browse captured requests and inspect their execution events.
+
+Traceveil's API is available under:
+
+```
+/traceveil/api
+```
+
+The dashboard and API are automatically registered by `configure_traceveil()`.
+
+## Bypass Traceveil from application middleware
+
+`configure_traceveil()` returns a callable that identifies Traceveil-owned paths.
+
+This is useful when your application has middleware such as:
+
+* Rate limiting
+* Authentication
+* Request processing
+* Application-level logging
+* Other middleware that should not process Traceveil's own routes
+
+Your middleware can accept these path matchers through a `skip_paths` argument:
+
+```python middleware.py
+from collections.abc import Callable
+from fastapi import FastAPI
+
+SkipPath = Callable[[str], bool]
+
+class RateLimitMiddleware:
+    def __init__(
+        self,
+        app: FastAPI,
+        *,
+        skip_paths: list[SkipPath] | None = None,
+    ):
+
+        self.app = app
+        self.skip_paths = skip_paths or []
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        path = scope.get("path", "")
+
+        if any(skip(path) for skip in self.skip_paths):
+            print(f"[RateLimit] Bypassing this middleware for path: {path}")
+            await self.app(scope, receive, send)
+            return
+        ...
+```
+
+Register the middleware with the Traceveil bypass function:
+
+```python main.py
+from middleware import RateLimitMiddleware
+
+app.add_middleware(
+    RateLimitMiddleware,
+    skip_paths=[bypass_traceveil],
+)
+```
+Traceveil routes such as:
+
+```
+/traceveil
+/traceveil/api
+/traceveil/api/{request_id}
+```
+will bypass the rate-limiting middleware.
+
+This keeps Traceveil's dashboard and API from being affected by application-level rate limiting or similar middleware.
+
+<Warning>
+    Middleware bypassing only prevents your application middleware from processing Traceveil routes.
+</Warning>

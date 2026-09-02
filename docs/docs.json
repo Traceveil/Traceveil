@@ -1,22 +1,48 @@
 {
   "$schema": "https://mintlify.com/docs.json",
-  "theme": "almond",
+  "theme": "mint",
   "name": "Traceveil",
   "colors": {
-    "primary": "#16A34A",
-    "light": "#07C983",
-    "dark": "#15803D"
+    "primary": "#000000",
+    "light": "#ffffff",
+    "dark": "#000000"
   },
-  "favicon": "/favicon.svg",
+  "favicon": "/images/favicon.svg",
   "navigation": {
-    "pages": [
+    "tabs": [
       {
-        "group": "Get started",
-        "pages": [
-          "index",
-          "quickstart",
-          "comparison",
-          "user-cases"
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Getting Started",
+            "pages": [
+              "introduction",
+              "comparison",
+              "use-cases"
+            ]
+          },
+          {
+            "group": "Integrations",
+            "pages": [
+              "frameworks/fastapi",
+              "frameworks/flask",
+              "frameworks/django"
+            ]
+          },
+          {
+            "group": "Concepts",
+            "pages": [
+              "concepts/tracing",
+              "concepts/data-redaction",
+              "concepts/encryption"
+            ]
+          },
+          {
+            "group": "API Reference",
+            "pages": [
+              "api-reference/trace-api"
+            ]
+          }
         ]
       }
     ]
@@ -54,5 +80,24 @@
     "socials": {
       "github": "https://github.com/Traceveil/Traceveil"
     }
+  },
+  "icons": {
+    "library": "fontawesome"
+  },
+  "fonts": {
+    "family": "Geist",
+    "heading": {
+      "family": "Geist"
+    },
+    "body": {
+      "family": "Geist"
+    }
+  },
+  "appearance": {
+    "default": "dark"
+  },
+  "description": "Open-source request tracing tool for Python web applications.",
+  "background": {
+    "decoration": "grid"
   }
 }
