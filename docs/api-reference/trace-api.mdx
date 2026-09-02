@@ -1,0 +1,140 @@
+Traceveil exposes a small HTTP API for browsing and managing captured request traces.
+
+The API is available under:
+
+```text
+/traceveil/api
+```
+
+<Warning>
+  Do not expose the Traceveil API to untrusted users. Trace data contains application debugging information and should be treated as sensitive.
+</Warning>
+
+## List traces
+
+```http
+GET /traceveil/api
+```
+
+Returns captured request traces ordered by start time.
+
+### Query parameters
+
+| Parameter | Type    | Description                                         |
+| --------- | ------- | --------------------------------------------------- |
+| `limit`   | integer | Maximum number of traces to return.                 |
+| `q`       | string  | Filter by request ID, HTTP method, or request path. |
+
+Example:
+
+```bash
+curl "http://127.0.0.1:8000/traceveil/api?limit=20"
+```
+
+Filter by path:
+
+```bash
+curl "http://127.0.0.1:8000/traceveil/api?q=/checkout"
+```
+
+## Get a trace
+
+```http
+GET /traceveil/api/{request_id}
+```
+
+Returns detailed information about a captured request and its execution events.
+
+Example:
+
+```bash
+curl "http://127.0.0.1:8000/traceveil/api/<request_id>"
+```
+
+The response contains:
+
+* Request metadata
+* Execution events
+* Event sequence
+* Function information
+* Source file and line
+* Timing information
+* Event data
+
+## Delete a trace
+
+```http
+DELETE /traceveil/api/{request_id}
+```
+
+Deletes a single captured trace.
+
+Example:
+
+```bash
+curl -X DELETE \
+  "http://127.0.0.1:8000/traceveil/api/<request_id>"
+```
+
+A successful response contains:
+
+```json
+{
+    "deleted": true,
+    "request_id": "..."
+}
+```
+
+## Delete all traces
+
+```http
+DELETE /traceveil/api
+```
+
+Deletes all captured traces.
+
+Example:
+
+```bash
+curl -X DELETE \
+  "http://127.0.0.1:8000/traceveil/api"
+```
+
+A successful response contains:
+
+```json
+{
+    "deleted": true,
+    "count": 10
+}
+```
+
+## Missing traces
+
+Requests for a trace that does not exist return:
+
+```http
+404 Not Found
+```
+
+with:
+
+```json
+{
+    "detail": "Trace not found"
+}
+```
+
+## Dashboard
+
+The Traceveil dashboard is available separately at:
+
+```text
+/traceveil
+```
+
+The dashboard uses the Trace API to retrieve and inspect captured traces.
+
+## Security
+
+Traceveil captures debugging information and stores request and event data in an encrypted form. Known-sensitive values are redacted before persistence.

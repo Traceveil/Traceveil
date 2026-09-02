@@ -1,0 +1,106 @@
+---
+title: Encryption
+description: How Traceveil encrypts and protects captured trace data.
+---
+
+Traceveil encrypts protected trace data before storing it in the database. Encryption helps protect debugging information that may contain details about your application's execution.
+
+Traceveil uses a **Fernet encryption key** to encrypt and decrypt protected trace fields.
+
+## Setup encryption key
+
+You need to configure a **Fernet encryption key** before enabling Traceveil in development mode.
+
+<Steps>
+    <Step title="Generate an encryption key">
+
+        Generate a Fernet key using Python:
+
+        ```bash
+        python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+        ```
+
+        The command outputs a key similar to:
+
+        ```text
+        your-generated-fernet-key
+        ```
+
+        Copy the generated key and keep it secure.
+
+    </Step>
+
+    <Step title="Set the encryption key">
+
+        Set the key as an environment variable:
+
+        <CodeGroup>
+            ```bash title="Linux / macOS"
+            export TRACE_ENCRYPTION_KEY="your-generated-fernet-key"
+            ```
+
+            ```powershell title="Windows PowerShell"
+            $env:TRACE_ENCRYPTION_KEY="your-generated-fernet-key"
+            ```
+        </CodeGroup>
+
+        You can also use a `.env` file:
+
+        ```shell
+        TRACE_ENCRYPTION_KEY=your-generated-fernet-key
+        ```
+
+        Make sure your `.env` file is excluded from version control.
+
+    </Step>
+</Steps>
+<AccordionGroup>
+
+    <Accordion title="Why is an encryption key required?">
+
+        Traceveil traces can contain information from inside your application, including request metadata, source code, exceptions, return values, local variables, and other execution data.
+
+        Traceveil redacts known-sensitive values before capture and encrypts protected trace fields before storing them in the database.
+
+        The encryption key is required to decrypt this data when Traceveil reads the stored traces.
+
+        <Danger>
+            If you lose the encryption key, previously encrypted trace data cannot be decrypted.
+        </Danger>
+
+    </Accordion>
+
+</AccordionGroup>
+
+<Callout icon="key" color="#FFC107" iconType="regular">
+    Never commit your encryption key to Git or include it directly in source code. Anyone with the encryption key may be able to decrypt protected trace data.
+</Callout>
+
+## What is protected?
+
+Traceveil encrypts captured trace data before it is written to the database.
+
+This includes sensitive request and execution data such as captured query strings, exceptions, and event data.
+
+## Protect the encryption key
+
+The encryption key is required to decrypt stored trace data.
+
+Keep it outside source control:
+
+```text
+Environment
+    │
+    ▼
+TRACE_ENCRYPTION_KEY
+    │
+    ▼
+TraceStore
+    │
+    ▼
+Encrypted trace data
+```
+
+## Database support
+
+Traceveil currently supports local database storage through SQLAlchemy.

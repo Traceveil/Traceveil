@@ -1,0 +1,298 @@
+# What is redaction?
+
+Redaction is the process of removing sensitive values from trace data before they are recorded.
+
+Traceveil automatically replaces values associated with sensitive **variable names, field names, and dictionary keys** with a redaction marker. This helps prevent credentials and other sensitive information from appearing directly in captured traces.
+
+Traceveil uses **name-based redaction**. Instead of inspecting the value to determine whether it is sensitive, Traceveil checks the name associated with that value for known sensitive keywords.
+
+For example, `user_password` contains the sensitive keyword `password`, so its value is redacted:
+
+```python
+user_password = "my-secret"
+```
+
+The resulting trace data contains:
+
+```text
+user_password → ***REDACTED***
+```
+
+### Redaction marker
+
+
+When Traceveil identifies a sensitive name, it replaces its associated value with:
+
+```text
+***REDACTED***
+```
+
+<Info>
+	Redaction is applied before trace data is persisted, providing a first layer of protection against accidentally storing sensitive values in debugging traces.
+</Info>
+
+### How redaction works
+
+Traceveil maintains a list of sensitive name patterns:
+
+```text
+password
+passwd
+secret
+token
+api_key
+apikey
+authorization
+auth
+credential
+private_key
+ssn
+credit_card
+card_number
+cvv
+```
+
+When processing trace data, Traceveil checks the names of variables, fields, and dictionary keys against these patterns.
+
+Matching is **case-insensitive** and checks whether a sensitive keyword appears anywhere in the name.
+
+For example, all of the following names match the `password` pattern:
+
+```text
+password
+PASSWORD
+user_password
+UserPassword
+PASSWORD_HASH
+```
+
+The same matching behavior applies to patterns such as `token`, `auth`, and `api_key`, regardless of capitalization.
+
+<AccordionGroup>
+
+	<Accordion title="Why redaction matters">
+
+		A debugging trace can contain:
+
+		* Passwords
+		* API keys
+		* Authentication tokens
+		* Authorization information
+		* Other sensitive application values
+
+		Without protection, debugging data can become a source of accidental credential exposure.
+
+	</Accordion>
+
+	<Accordion title="What redaction does not mean">
+
+		Redaction is an additional protection layer, not a guarantee that every possible secret in an application will be detected.
+
+		Traceveil identifies sensitive values based on their **names**. A secret stored under a name that does not match one of the configured sensitive keywords may not be automatically redacted.
+
+		The `password` value is redacted because its key matches a sensitive pattern. The `value` field is left unchanged because its name does not indicate that it contains sensitive data.
+
+		<Warning>
+			Redaction is a protection mechanism, not a guarantee that a trace contains no sensitive information. Treat all Traceveil traces as sensitive data.
+		</Warning>
+
+	</Accordion>
+
+</AccordionGroup>
+
+## Supported values
+
+Traceveil applies name-based redaction across different Python data structures, including nested containers, Pydantic models, dataclasses, exception arguments, and circular references.
+
+<Tabs sync={false} borderBottom={true}>
+
+	<Tab title="Nested values">
+
+		Redaction is applied recursively to supported Python containers while preserving their structure.
+
+		```python Application Code
+		user = {
+		"name": "Ada",
+		"password": "secret",
+		"profile": {
+		"api_key": "hidden-key",
+		},
+		}
+		```
+
+		```json Redacted Trace
+		{
+		    "name": "Ada",
+		    "password": "***REDACTED***",
+		    "profile": {
+		        "api_key": "***REDACTED***",
+		    },
+		}
+		```
+
+		The same recursive behavior applies to:
+
+		* Dictionaries
+		* Lists
+		* Tuples
+		* Sets
+		* Frozen sets
+		* Pydantic models
+		* Dataclasses
+		* Exception arguments
+
+	</Tab>
+
+	<Tab title="Pydantic models">
+
+		Traceveil checks field names when processing Pydantic models.
+
+		```python Application Code
+		class User(BaseModel):
+		 username: str
+		 password: str
+		 api_key: str
+
+		 user = User(
+		 username="ada",
+		 password="secret",
+		 api_key="hidden-key",
+		 )
+		```
+
+		```json Redacted Trace
+		{
+		    "username": "ada",
+		    "password": "***REDACTED***",
+		    "api_key": "***REDACTED***",
+		}
+		```
+
+		Sensitive fields are redacted according to their field names.
+
+	</Tab>
+
+	<Tab title="Dataclasses">
+		Traceveil also checks dataclass field names during recursive redaction.
+
+		```python Application Code
+		@dataclass
+		class Credentials:
+		username: str
+		password: str
+
+		credentials = Credentials(
+		 username="ada",
+		 password="secret",
+		)
+		```
+
+		```json Redacted Trace
+		{
+		    "username": "ada",
+		    "password": "***REDACTED***",
+		}
+		```
+
+	</Tab>
+
+	<Tab title="Exceptions">
+
+		Traceveil also checks exception arguments for sensitive names.
+
+		```python Application Code
+		raise ValueError({
+		"info": {
+		"name": "admin",
+		"password": "admin123",
+		},
+		"api_key": "ajk_123",
+		})
+		```
+
+		```python Redacted Trace
+		ValueError({
+		"info": {
+		"name": "admin",
+		"password": "***REDACTED***",
+		},
+		"api_key": "***REDACTED***",
+		})
+		```
+
+		Sensitive values inside the exception arguments are redacted recursively.
+
+	</Tab>
+
+	<Tab title="Circular references">
+
+		Trace data can contain self-referencing objects. Traceveil detects circular references while recursively processing supported values, including dataclasses.
+
+		```python Application Code
+		@dataclass
+		class DataclassNode:
+		name: str
+		password: str
+		child: Any = None
+
+		node = DataclassNode(
+		name="root",
+		password="super_secret",
+		)
+
+		# Create a circular reference by making the node reference itself.
+		node.child = node
+
+		{"node": node}
+		```
+
+		```json Redacted Trace
+		{
+		    "node": {
+		        "name": "root",
+		        "password": "***REDACTED***",
+		        "child": "<circular reference>",
+		    }
+		}
+		```
+
+		Traceveil redacts the sensitive `password` field and replaces the self-reference with `<circular reference>` instead of recursively traversing the same object indefinitely.
+
+		This prevents recursive data structures from causing a `RecursionError` during trace collection.
+
+	</Tab>
+
+</Tabs>
+
+## Redaction and encryption
+
+Redaction and encryption solve different problems.
+
+**Redaction** reduces the sensitive information captured in a trace.
+
+**Encryption** protects trace data that is stored in the database.
+
+Traceveil uses both approaches:
+
+```text
+Application value
+    │
+    ▼
+Sensitive-value detection
+    │
+    ▼
+Redaction
+    │
+    ▼
+Trace event
+    │
+    ▼
+Encryption
+    │
+    ▼
+Database
+```
+
+<Warning>
+	Keep your encryption key outside source control. Redaction is not a replacement for encryption, access control, or secure application design.
+</Warning>

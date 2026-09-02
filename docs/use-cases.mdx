@@ -1,0 +1,86 @@
+# Use cases
+
+Traceveil helps developers understand what happened inside a web request without manually adding print statements or stepping through every line in a debugger.
+
+## Vibe coding and rapid prototyping
+
+When building quickly with AI-assisted development or experimenting with a new idea, unexpected behavior can be difficult to explain. Traceveil records the execution path, values, branches, and exceptions for a request so you can inspect the result instead of guessing.
+
+Useful for:
+
+- Checking whether generated code follows the expected path
+- Understanding unfamiliar code written by an AI assistant
+- Finding incorrect assumptions about request data
+- Inspecting state across asynchronous operations
+- Debugging prototypes before adding permanent instrumentation
+
+## Reproducing errors
+
+Traceveil captures the execution context leading up to an exception, including the request, source locations, calls, and relevant variable state.
+
+This makes it easier to answer:
+
+- Which input triggered the failure?
+- Which branch was taken?
+- What was the value of a local variable before the exception?
+- Which functions executed first?
+- Did the error occur before or after an awaited operation?
+
+Instead of adding temporary logging and trying to reproduce the problem repeatedly, inspect the captured trace for the failed request.
+
+## Sharing a failure with teammates
+
+A trace can provide more useful context than a stack trace or a screenshot. Developers can use captured traces to communicate:
+
+- The request that caused the problem
+- The execution path
+- The exception location
+- Relevant locals and globals
+- The events immediately before the failure
+
+Because traces can be redacted and stored locally, teams can review debugging data without automatically sending application details to a hosted observability platform.
+
+## Reviewing unfamiliar code
+
+Traceveil is useful when joining a project or investigating code written by someone else. A single request can show how middleware, route handlers, helper functions, and asynchronous calls work together.
+
+Use it to:
+
+- Follow a request through multiple layers
+- Identify unexpected function calls
+- Understand conditional behavior
+- Verify assumptions about shared state
+- Learn an unfamiliar FastAPI or Flask application
+
+## Testing edge cases
+
+Traceveil can help inspect behavior for inputs that are difficult to reason about statically, such as:
+
+- Missing or invalid data
+- Unauthenticated requests
+- Empty collections
+- Large values
+- Failed database lookups
+- Slow asynchronous operations
+- Concurrent requests
+
+The captured trace shows not only the final response, but also how the application arrived there.
+
+## Local development and privacy-sensitive debugging
+
+Traceveil is designed for development environments where detailed execution data is useful but should remain under local control.
+
+Its local SQLite storage, optional encryption, redaction support, ignored paths, and sampling controls help developers capture detailed traces without exposing them to an external service by default.
+
+## What Traceveil is not
+
+Traceveil is not a replacement for:
+
+- Production monitoring and alerting
+- Distributed tracing across multiple services
+- A general-purpose interactive debugger
+- A profiler for optimizing entire applications
+
+It is most useful when the question is:
+
+> What exactly happened inside this particular web request?

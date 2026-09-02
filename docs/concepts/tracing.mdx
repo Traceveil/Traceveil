@@ -1,0 +1,51 @@
+Traceveil records the execution of an individual request.
+
+When tracing is enabled, Traceveil follows application execution and collects events associated with the request.
+
+## What is a trace?
+
+A trace represents the execution of one HTTP request.
+
+It contains request metadata together with the execution events collected while the request was processed.
+
+A trace can include:
+
+* Request metadata
+* Function calls
+* Source lines
+* Branch results
+* Return values
+* Exceptions
+* Local and global values
+* Timing information
+
+## Request lifecycle
+
+A simplified Traceveil request lifecycle looks like this:
+
+```text
+HTTP request
+     │
+     ▼
+Sampling
+     │
+     ├── Not selected ──► Application
+     │
+     ▼
+Request tracing
+     │
+     ▼
+Application execution
+     │
+     ├── Function events
+     ├── Line events
+     ├── Branch events
+     ├── Return events
+     └── Exception events
+     │
+     ▼
+Trace storage
+     │
+     ▼
+Traceveil dashboard
+```
