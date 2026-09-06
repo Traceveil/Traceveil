@@ -417,3 +417,20 @@ def test_request_tracer_stops_when_event_cap_is_reached():
 
     assert len(buffer.events) == 1
     assert buffer.truncated is True
+
+
+def test_trace_roots_dot_does_trace_local_file(tmp_path: Path):
+    local_file = tmp_path / "local_file.py"
+    local_file.write_text("print('hello')", encoding="utf-8")
+
+    tracer = RequestTracer(trace_roots=[str(tmp_path)])
+
+    assert tracer._in_scope(str(local_file))
+
+
+def test_trace_roots_exclude_virtual_environment():
+    tracer = RequestTracer(trace_roots=["."])
+
+    site_package = Path(sys.prefix) / "lib" / "python3.14" / "site-packages"
+
+    assert not tracer._in_scope(str(site_package / "fastapi" / "routing.py"))

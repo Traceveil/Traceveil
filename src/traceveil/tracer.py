@@ -3,10 +3,12 @@ from __future__ import annotations
 import ast
 import linecache
 import os
+import site
 import sys
 import threading
 import time
 import types
+from pathlib import Path
 
 from traceveil.context import current_buffer
 from traceveil.crypto import (
@@ -16,7 +18,20 @@ from traceveil.crypto import (
     redact_repr,
 )
 
-_SELF_FILE = os.path.abspath(__file__)
+
+def _get_excluded_roots() -> set[Path]:
+    """Return paths that should never be traced, e.g.,
+    the active Python environment and installed packages.
+    """
+    roots = {Path(sys.prefix).resolve()}
+
+    roots.update(Path(path).resolve() for path in site.getsitepackages())
+
+    user_site = site.getusersitepackages()
+    if user_site:
+        roots.add(Path(user_site).resolve())
+
+    return roots
 
 
 def _safe_repr(value, max_len: int = 200) -> str:
@@ -429,8 +444,12 @@ class RequestTracer:
         self._file_index = _FileIndex()
 
         self._pending_branch: dict[int, int] = {}
+
         # frame id -> last emitted {"local:x": repr, "global:A": repr, ...}
         self._last_snapshot: dict[int, dict] = {}
+
+        # Always exclude the active Python environment and installed packages.
+        self._excluded_roots = _get_excluded_roots()
 
     def enable(self):
         """Enable tracing for the current thread.
@@ -458,25 +477,22 @@ class RequestTracer:
             sys.settrace(None)
 
     def _in_scope(self, filename: str) -> bool:
-        """Return whether a source file should be traced.
-
-        Files outside the configured trace roots, pseudo-files, and the
-        tracer's own source file are excluded.
+        """Return whether a source file is inside the configured application roots.
+        Return False for pseudo files, Python standard library files, and  installed packages.
         """
 
-        if not filename:
-            return False
         # Don't trace pseudo files.
-        if filename[0] == "<":
+        if not filename or filename.startswith("<"):
             return False
 
-        # Never trace this tracer itself.
-        if filename == _SELF_FILE:
+        path = Path(filename).resolve()
+
+        # Never trace Python environment / installed packages.
+        if any(path.is_relative_to(root) for root in self._excluded_roots):
             return False
 
-        filename = os.path.abspath(filename)
-
-        return any(filename.startswith(root) for root in self.trace_roots)
+        # Only trace files inside configured application roots.
+        return any(path.is_relative_to(root) for root in self.trace_roots)
 
     def _clear_frame_state(self, frame):
         """Clear cached tracing state associated with a stack frame."""
