@@ -452,6 +452,9 @@ class RequestTracer:
         # Always exclude the active Python environment and installed packages.
         self._excluded_roots = _get_excluded_roots()
 
+        # Cache whether each filename is inside the tracing scope.
+        self._scope_cache: dict[str, bool] = {}
+
     def enable(self):
         """Enable tracing for the current thread.
 
@@ -479,21 +482,33 @@ class RequestTracer:
 
     def _in_scope(self, filename: str) -> bool:
         """Return whether a source file is inside the configured application roots.
-        Return False for pseudo files, Python standard library files, and  installed packages.
+
+        Results are cached by filename because this method is called for every
+        traced event. This avoids repeatedly resolving paths and checking
+        relative paths for the same source file.
         """
+        cached = self._scope_cache.get(filename)
+
+        if cached is not None:
+            return cached
 
         # Don't trace pseudo files.
         if not filename or filename.startswith("<"):
+            self._scope_cache[filename] = False
             return False
 
         path = Path(filename).resolve()
 
         # Never trace Python environment / installed packages.
         if any(path.is_relative_to(root) for root in self._excluded_roots):
+            self._scope_cache[filename] = False
             return False
 
         # Only trace files inside configured application roots.
-        return any(path.is_relative_to(root) for root in self.trace_roots)
+        result = any(path.is_relative_to(root) for root in self.trace_roots)
+
+        self._scope_cache[filename] = result
+        return result
 
     def _clear_frame_state(self, frame):
         """Clear cached tracing state associated with a stack frame."""
