@@ -23,7 +23,7 @@ def _get_excluded_roots() -> set[Path]:
     """Return paths that should never be traced, e.g.,
     the active Python environment and installed packages.
     """
-    roots = {Path(sys.prefix).resolve()}
+    roots = {Path(sys.prefix).resolve(), Path(sys.base_prefix).resolve()}
 
     if hasattr(site, "getsitepackages"):
         roots.update(Path(path).resolve() for path in site.getsitepackages())
