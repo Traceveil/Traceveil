@@ -18,12 +18,17 @@ from traceveil.crypto import (
     redact_repr,
 )
 
+_TRACEVEIL_ROOT = Path(__file__).resolve().parent
+
 
 def _get_excluded_roots() -> set[Path]:
-    """Return paths that should never be traced, e.g.,
-    the active Python environment and installed packages.
-    """
-    roots = {Path(sys.prefix).resolve(), Path(sys.base_prefix).resolve()}
+    """Return a set of paths that should be excluded from tracing."""
+
+    roots = {
+        Path(sys.prefix).resolve(),
+        Path(sys.base_prefix).resolve(),
+        _TRACEVEIL_ROOT,  # Exclude the traceveil package itself from tracing
+    }
 
     if hasattr(site, "getsitepackages"):
         roots.update(Path(path).resolve() for path in site.getsitepackages())

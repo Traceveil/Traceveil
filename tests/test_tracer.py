@@ -11,6 +11,7 @@ import pytest
 from traceveil.context import RequestBuffer, current_buffer
 from traceveil.crypto import _REDACTED
 from traceveil.tracer import (
+    _TRACEVEIL_ROOT,
     RequestTracer,
     _capture_locals,
     _capture_source,
@@ -434,3 +435,11 @@ def test_trace_roots_exclude_virtual_environment():
     tracer = RequestTracer(trace_roots=["."])
 
     assert not tracer._in_scope(site.getsitepackages()[0] + "/fastapi" + "/routing.py")
+
+
+def test_traceveil_package_is_excluded_from_tracing():
+    tracer = RequestTracer(trace_roots=["."])
+
+    tracer_file = _TRACEVEIL_ROOT / "tracer.py"
+
+    assert not tracer._in_scope(str(tracer_file))
