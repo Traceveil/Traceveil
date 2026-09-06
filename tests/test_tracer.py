@@ -429,8 +429,8 @@ def test_trace_roots_dot_does_trace_local_file(tmp_path: Path):
 
 
 def test_trace_roots_exclude_virtual_environment():
+    import site
+
     tracer = RequestTracer(trace_roots=["."])
 
-    site_package = Path(sys.prefix) / "lib" / "python3.14" / "site-packages"
-
-    assert not tracer._in_scope(str(site_package / "fastapi" / "routing.py"))
+    assert not tracer._in_scope(site.getsitepackages()[0] + "/fastapi" + "/routing.py")
