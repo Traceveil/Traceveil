@@ -25,7 +25,8 @@ def _get_excluded_roots() -> set[Path]:
     """
     roots = {Path(sys.prefix).resolve()}
 
-    roots.update(Path(path).resolve() for path in site.getsitepackages())
+    if hasattr(site, "getsitepackages"):
+        roots.update(Path(path).resolve() for path in site.getsitepackages())
 
     user_site = site.getusersitepackages()
     if user_site:
