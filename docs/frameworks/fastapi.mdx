@@ -83,13 +83,13 @@ bypass_traceveil = configure_traceveil(
 
 </ParamField>
 
-<ParamField path="trace_roots" type="list[str]" default="['.']">
+<ParamField path="trace_roots" type="Sequence[str]" default="('.',)">
     Directories containing application source code that Traceveil should consider when collecting execution information.
 
     For a typical application:
 
     ```python
-    trace_roots=[os.path.dirname(__file__)]
+    trace_roots=(os.path.dirname(__file__),)
     ```
 
 </ParamField>

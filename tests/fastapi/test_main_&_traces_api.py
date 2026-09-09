@@ -12,7 +12,7 @@ from traceveil.fastapi import (
 )
 from traceveil.store import TraceStore
 
-TRACE_ROOTS = [str(Path(__file__).parent)]
+TRACE_ROOTS = (str(Path(__file__).parent),)
 FERNET_KEY = Fernet.generate_key().decode()
 
 TRACES_UI = "/traceveil"

@@ -30,7 +30,7 @@ bypass_paths = configure_traceveil(
         app.swagger_ui_oauth2_redirect_url: {"*"},
         "/checkout": {"GET"},
     },
-    trace_roots=[os.path.dirname(__file__)],
+    trace_roots=(os.path.dirname(__file__),),
 )
 
 app.add_middleware(
