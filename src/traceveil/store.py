@@ -51,20 +51,23 @@ class TraceStore:
             return
 
         with self._init_lock:
-            # double-check
+            # Double-check after acquiring the lock.
             if self.engine is not None:
                 return
 
             db_str = f"sqlite:///{self.db_path}"
 
-            self.engine = create_engine(
+            engine = create_engine(
                 db_str,
                 connect_args={"check_same_thread": False}
                 if db_str.startswith("sqlite")
                 else {},
             )
 
-            Base.metadata.create_all(self.engine)
+            Base.metadata.create_all(engine)
+
+            # Publish the fully initialized engine only after setup succeeds.
+            self.engine = engine
 
     def save(self, meta: dict, buf) -> None:
         """Save a captured trace to the database."""
