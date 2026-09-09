@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from cryptography.fernet import Fernet
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.testclient import TestClient
 
 from traceveil.context import current_buffer
@@ -97,6 +97,42 @@ def test_disabled_configure_traceveil(tmp_path: Path):
     # Disabled Traceveil does not reserve any routes from application middleware, so bypass_traceveil returns False.
     assert bypass_traceveil(TRACES_UI) is False
     assert bypass_traceveil(TRACES_API) is False
+
+
+def test_configure_traceveil_applies_dependencies_to_mounted_routes(
+    tmp_path: Path,
+):
+
+    app = FastAPI()
+    store = make_store(tmp_path)
+
+    async def require_traceveil_access(
+        x_traceveil_auth: str | None = Header(default=None),
+    ):
+        if x_traceveil_auth != "allowed":
+            raise HTTPException(status_code=403, detail="Forbidden")
+
+    configure_traceveil(
+        app,
+        store,
+        trace_roots=TRACE_ROOTS,
+        mount=True,
+        dependencies=[Depends(require_traceveil_access)],
+    )
+
+    client = TestClient(app)
+
+    # Traceveil routes reject unauthenticated requests.
+    assert client.get(TRACES_UI).status_code == 403
+    assert client.get(TRACES_API).status_code == 403
+    assert client.delete(TRACES_API).status_code == 403
+
+    # The same dependency allows authenticated requests.
+    headers = {"x-traceveil-auth": "allowed"}
+
+    assert client.get(TRACES_UI, headers=headers).status_code == 200
+    assert client.get(TRACES_API, headers=headers).status_code == 200
+    assert client.delete(TRACES_API, headers=headers).status_code == 200
 
 
 def test_configure_traceveil_does_not_mount_routes_and_checks_bypass_traceveil_for_traceveil_routes(
