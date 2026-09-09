@@ -39,6 +39,7 @@ class Traceveil:
         self.ignore_paths = {
             path: {method.upper() for method in methods}
             for path, methods in (ignore_paths or {}).items()
+            if path is not None
         }
         self.dependencies = dependencies or []
         self.add_trace_id_header = add_trace_id_header
