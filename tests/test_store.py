@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 from dataclasses import dataclass
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from cryptography.fernet import Fernet
+from sqlalchemy import create_engine
 
 from traceveil.store import TraceStore
 
@@ -70,8 +73,80 @@ def raw_values(db_path: Path, statement: str) -> list[tuple]:
         return list(connection.execute(statement))
 
 
+def test_ensure_initialized_creates_engine_and_tables(tmp_path: Path):
+    store = make_store(tmp_path)
+
+    assert store.engine is None
+
+    store._ensure_initialized()
+
+    assert store.engine is not None
+
+    # Calling again should be a no-op.
+    engine = store.engine
+    store._ensure_initialized()
+
+    assert store.engine is engine
+
+
+def test_ensure_initialized_is_thread_safe(tmp_path: Path):
+    store = make_store(tmp_path)
+
+    errors = []
+    engines = []
+    barrier = threading.Barrier(10)
+
+    def initialize():
+        try:
+            barrier.wait()
+            store._ensure_initialized()
+            engines.append(store.engine)
+        except Exception as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    threads = [threading.Thread(target=initialize) for _ in range(10)]
+
+    for thread in threads:
+        thread.start()
+
+    for thread in threads:
+        thread.join()
+
+    assert errors == []
+    assert store.engine is not None
+
+    # Every thread should observe the same engine instance.
+    assert all(engine is store.engine for engine in engines)
+
+
+def test_ensure_initialized_creates_engine_only_once(tmp_path: Path):
+    store = make_store(tmp_path)
+
+    engines = []
+    barrier = threading.Barrier(10)
+
+    # temporarily replaces the create_engine name inside traceveil.store with the mock.
+    with patch("traceveil.store.create_engine", wraps=create_engine) as mock_create:
+
+        def initialize():
+            barrier.wait()
+            store._ensure_initialized()
+            engines.append(store.engine)
+
+        threads = [threading.Thread(target=initialize) for _ in range(10)]
+
+        for thread in threads:
+            thread.start()
+
+        for thread in threads:
+            thread.join()
+
+    assert mock_create.call_count == 1
+    assert store.engine is not None
+    assert all(engine is store.engine for engine in engines)
+
+
 def test_save_persists_request_and_events_with_decrypted_getters(tmp_path: Path):
-    # `tmp_path` is a pytest fixture that provides a unique temporary directory
 
     store = make_store(tmp_path)
     buffer = TraceBuffer(

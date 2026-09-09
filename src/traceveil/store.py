@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import threading
 from datetime import datetime
 
 from sqlalchemy import create_engine, delete, select
@@ -42,10 +43,18 @@ class TraceStore:
         self.db_path = sqlite_db_path
         configure_encryption(trace_encryption_key)
         self.engine = None
+        self._init_lock = threading.Lock()
 
     def _ensure_initialized(self) -> None:
         """Create the database tables if they do not exist."""
-        if self.engine is None:
+        if self.engine is not None:
+            return
+
+        with self._init_lock:
+            # double-check
+            if self.engine is not None:
+                return
+
             db_str = f"sqlite:///{self.db_path}"
 
             self.engine = create_engine(
