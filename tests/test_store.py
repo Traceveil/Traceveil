@@ -98,7 +98,7 @@ def test_ensure_initialized_is_thread_safe(tmp_path: Path):
 
     def initialize():
         try:
-            barrier.wait()
+            barrier.wait()  # theads wait for each other until 10 threads have reached the same point.
             store._ensure_initialized()
             engines.append(store.engine)
         except Exception as exc:  # noqa: BLE001
@@ -146,7 +146,9 @@ def test_ensure_initialized_creates_engine_only_once(tmp_path: Path):
     assert all(engine is store.engine for engine in engines)
 
 
-def test_save_persists_request_and_events_with_decrypted_getters(tmp_path: Path):
+def test_save_lazily_initializes_engine_and_persists_request_and_events_with_decrypted_getters(
+    tmp_path: Path,
+):
 
     store = make_store(tmp_path)
     buffer = TraceBuffer(
@@ -157,10 +159,14 @@ def test_save_persists_request_and_events_with_decrypted_getters(tmp_path: Path)
         ],
         truncated=True,
     )
+    assert store.engine is None
+
     store.save(
         make_meta("req-1", exception="ValueError: bad input"),
         buffer,
     )
+
+    assert store.engine is not None
 
     requests = store.get_requests()
     assert len(requests) == 1
