@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import pytest
 from cryptography.fernet import Fernet
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect
 
 from traceveil.store import TraceStore
 
@@ -23,13 +23,24 @@ class TraceBuffer:
     truncated: bool = False
 
 
-def make_store(
-    tmp_path: Path,
-) -> TraceStore:
-    return TraceStore(
+def construct_store(tmp_path: Path) -> TraceStore:
+    """
+    Create a fresh TraceStore and verify lazy database initialization.
+
+    The helper verifies that neither the database file
+    nor the SQLAlchemy engine is created during construction.
+    """
+    db_path = tmp_path / "traces.db"
+
+    store = TraceStore(
         trace_encryption_key=FERNET_KEY,
-        sqlite_db_path=str(tmp_path / "traces.db"),
+        sqlite_db_path=str(db_path),
     )
+
+    assert store.engine is None
+    assert not db_path.exists()
+
+    return store
 
 
 def make_meta(
@@ -74,23 +85,27 @@ def raw_values(db_path: Path, statement: str) -> list[tuple]:
 
 
 def test_ensure_initialized_creates_engine_and_tables(tmp_path: Path):
-    store = make_store(tmp_path)
-
-    assert store.engine is None
+    store = construct_store(tmp_path)
 
     store._ensure_initialized()
 
     assert store.engine is not None
 
-    # Calling again should be a no-op.
-    engine = store.engine
+    # Double-check for concurrent requests: Calling again should be a no-op.
+    first_engine = store.engine
+
     store._ensure_initialized()
 
-    assert store.engine is engine
+    assert store.engine is first_engine
+
+    tables = inspect(store.engine).get_table_names()
+
+    assert "requests" in tables
+    assert "events" in tables
 
 
 def test_ensure_initialized_is_thread_safe(tmp_path: Path):
-    store = make_store(tmp_path)
+    store = construct_store(tmp_path)
 
     errors = []
     engines = []
@@ -120,7 +135,7 @@ def test_ensure_initialized_is_thread_safe(tmp_path: Path):
 
 
 def test_ensure_initialized_creates_engine_only_once(tmp_path: Path):
-    store = make_store(tmp_path)
+    store = construct_store(tmp_path)
 
     engines = []
     barrier = threading.Barrier(10)
@@ -146,11 +161,57 @@ def test_ensure_initialized_creates_engine_only_once(tmp_path: Path):
     assert all(engine is store.engine for engine in engines)
 
 
+def test_save_lazily_initializes_engine(tmp_path: Path):
+
+    store = construct_store(tmp_path)
+    buffer = TraceBuffer(
+        request_id="req-1",
+        events=[],
+        truncated=True,
+    )
+
+    store.save(make_meta("req-1", exception="ValueError: bad input"), buffer)
+
+    assert store.engine is not None
+
+
+def test_get_requests_lazily_initializes_engine(tmp_path: Path):
+    store = construct_store(tmp_path)
+
+    assert store.get_requests() == []
+
+    assert store.engine is not None
+
+
+def test_get_events_lazily_initializes_engine(tmp_path: Path):
+    store = construct_store(tmp_path)
+
+    assert store.get_events("non-existent-request") == []
+
+    assert store.engine is not None
+
+
+def test_delete_trace_lazily_initializes_engine(tmp_path: Path):
+    store = construct_store(tmp_path)
+
+    assert store.delete_trace("non-existent-request") is False
+
+    assert store.engine is not None
+
+
+def test_delete_all_lazily_initializes_engine(tmp_path: Path):
+    store = construct_store(tmp_path)
+
+    assert store.delete_all() == 0
+
+    assert store.engine is not None
+
+
 def test_save_lazily_initializes_engine_and_persists_request_and_events_with_decrypted_getters(
     tmp_path: Path,
 ):
 
-    store = make_store(tmp_path)
+    store = construct_store(tmp_path)
     buffer = TraceBuffer(
         request_id="req-1",
         events=[
@@ -159,16 +220,14 @@ def test_save_lazily_initializes_engine_and_persists_request_and_events_with_dec
         ],
         truncated=True,
     )
-    assert store.engine is None
 
     store.save(
         make_meta("req-1", exception="ValueError: bad input"),
         buffer,
     )
 
-    assert store.engine is not None
-
     requests = store.get_requests()
+
     assert len(requests) == 1
 
     request = requests[0]
@@ -193,7 +252,7 @@ def test_save_lazily_initializes_engine_and_persists_request_and_events_with_dec
 
 
 def test_save_encrypts_sensitive_columns_at_rest(tmp_path: Path):
-    store = make_store(tmp_path)
+    store = construct_store(tmp_path)
     buffer = TraceBuffer(
         request_id="req-1",
         events=[make_event(1, {"payload": "plain-event-data"})],
@@ -235,7 +294,7 @@ def test_save_encrypts_sensitive_columns_at_rest(tmp_path: Path):
 
 
 def test_get_requests_orders_by_started_at_desc_and_limits_results(tmp_path: Path):
-    store = make_store(tmp_path)
+    store = construct_store(tmp_path)
 
     for request_id, started_at in [
         ("oldest", "2026-08-27T08:00:00"),
@@ -256,7 +315,7 @@ def test_get_requests_orders_by_started_at_desc_and_limits_results(tmp_path: Pat
 def test_get_events_returns_only_matching_request_events_in_sequence_order(
     tmp_path: Path,
 ):
-    store = make_store(tmp_path)
+    store = construct_store(tmp_path)
 
     store.save(
         make_meta("req-1"),
@@ -274,7 +333,8 @@ def test_get_events_returns_only_matching_request_events_in_sequence_order(
 
 
 def test_delete_trace_removes_one_request_and_its_events(tmp_path: Path):
-    store = make_store(tmp_path)
+    store = construct_store(tmp_path)
+
     store.save(
         make_meta("req-1"),
         TraceBuffer(request_id="req-1", events=[make_event(1), make_event(2)]),
@@ -295,7 +355,8 @@ def test_delete_trace_removes_one_request_and_its_events(tmp_path: Path):
 def test_delete_all_removes_requests_and_events_and_returns_request_count(
     tmp_path: Path,
 ):
-    store = make_store(tmp_path)
+    store = construct_store(tmp_path)
+
     store.save(
         make_meta("req-1"),
         TraceBuffer(request_id="req-1", events=[make_event(1), make_event(2)]),
@@ -311,7 +372,7 @@ def test_delete_all_removes_requests_and_events_and_returns_request_count(
     assert raw_values(tmp_path / "traces.db", "select * from events") == []
 
 
-def test_init_requires_valid_encryption_key_in_dev_mode(tmp_path: Path):
+def test_init_requires_valid_encryption_key(tmp_path: Path):
     with pytest.raises(ValueError, match="Invalid trace_encryption_key"):
         TraceStore(
             trace_encryption_key="not-a-fernet-key",
