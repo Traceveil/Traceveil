@@ -47,7 +47,7 @@ class ASGITracingMiddleware:
             app: The downstream FastAPI application.
             tracer: Tracer responsible for collecting execution events.
             store: Trace store used to persist captured request traces.
-            add_trace_id_header: If True, the middleware will add an "X-Trace-Id"
+            add_trace_id_header: If True, the middleware will add an "X-Trace-Id" header to the response.
             sample: Callback that determines whether a request should be
                 traced. It receives the ASGI scope and should return ``True``
                 to enable tracing for that request.

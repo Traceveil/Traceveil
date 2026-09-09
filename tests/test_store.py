@@ -113,7 +113,7 @@ def test_ensure_initialized_is_thread_safe(tmp_path: Path):
 
     def initialize():
         try:
-            barrier.wait()  # theads wait for each other until 10 threads have reached the same point.
+            barrier.wait()  # threads wait for each other until 10 threads have reached the same point.
             store._ensure_initialized()
             engines.append(store.engine)
         except Exception as exc:  # noqa: BLE001
