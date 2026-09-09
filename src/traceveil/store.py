@@ -16,7 +16,6 @@ class TraceStore:
         *,
         trace_encryption_key: str,
         sqlite_db_path: str = "traces.db",
-        dev_mode: bool = False,
     ):
         """
         Initialize the trace storage engine and configure trace data protection.
@@ -39,17 +38,15 @@ class TraceStore:
 
             sqlite_db_path:
                 SQLite Database file path.
-
-            dev_mode:
-                Enables Traceveil when True. Traceveil is primarily intended for
-                development and debugging. Set this to False to disable trace
-                collection.
-
         """
-        self.dev_mode = dev_mode
-        if self.dev_mode:
-            self.db_path = sqlite_db_path
-            db_str = f"sqlite:///{sqlite_db_path}"
+        self.db_path = sqlite_db_path
+        configure_encryption(trace_encryption_key)
+        self.engine = None
+
+    def _ensure_initialized(self) -> None:
+        """Create the database tables if they do not exist."""
+        if self.engine is None:
+            db_str = f"sqlite:///{self.db_path}"
 
             self.engine = create_engine(
                 db_str,
@@ -57,10 +54,12 @@ class TraceStore:
                 if db_str.startswith("sqlite")
                 else {},
             )
-            configure_encryption(trace_encryption_key)
+
             Base.metadata.create_all(self.engine)
 
     def save(self, meta: dict, buf) -> None:
+        """Save a captured trace to the database."""
+        self._ensure_initialized()
 
         with Session(self.engine) as session:
             request = Request(
@@ -96,12 +95,18 @@ class TraceStore:
             session.commit()
 
     def get_requests(self, limit: int = 100) -> list[Request | None]:
+        """Retrieve a list of recent requests from the database, ordered by start time descending."""
+        self._ensure_initialized()
+
         with Session(self.engine) as session:
             statement = select(Request).order_by(Request.started_at.desc()).limit(limit)
 
             return list(session.scalars(statement))
 
     def get_events(self, request_id: str) -> list[TraceEvent]:
+        """Retrieve all events for a specific request."""
+        self._ensure_initialized()
+
         with Session(self.engine) as session:
             statement = (
                 select(TraceEvent)
@@ -113,6 +118,8 @@ class TraceStore:
 
     def delete_trace(self, request_id: str) -> bool:
         """Delete one request and all of its events."""
+        self._ensure_initialized()
+
         with Session(self.engine) as session:
             request = session.get(Request, request_id)
 
@@ -130,6 +137,8 @@ class TraceStore:
 
     def delete_all(self) -> int:
         """Delete all requests and all trace events."""
+        self._ensure_initialized()
+
         with Session(self.engine) as session:
             session.query(TraceEvent).delete(synchronize_session=False)
 

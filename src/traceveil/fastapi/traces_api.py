@@ -119,6 +119,7 @@ class TraceveilAPI:
     def list_traces(self, limit: int = 100, q: str = "") -> list[TraceResponse]:
         """Return a list of captured request traces."""
         limit = min(limit, 500)
+        self.store._ensure_initialized()
 
         with Session(self.store.engine) as session:
             query = session.query(Request)
@@ -144,6 +145,8 @@ class TraceveilAPI:
 
     def trace_detail(self, request_id: str) -> TraceDetailResponse:
         """Return detailed information for a captured request trace."""
+        self.store._ensure_initialized()
+
         with Session(self.store.engine) as session:
             request = session.query(Request).filter(Request.id == request_id).first()
 

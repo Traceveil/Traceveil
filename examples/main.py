@@ -16,19 +16,20 @@ settings = get_settings()
 app = FastAPI()
 
 store = TraceStore(
-    dev_mode=settings.is_dev,
     trace_encryption_key=settings.trace_encryption_key,
 )
 
 bypass_paths = configure_traceveil(
     app,
     store,
-    ignore_paths=[
-        app.docs_url,
-        app.openapi_url,
-        app.redoc_url,
-        app.swagger_ui_oauth2_redirect_url,
-    ],
+    mount=True,
+    ignore_paths={
+        app.docs_url: {"*"},
+        app.openapi_url: {"*"},
+        app.redoc_url: {"*"},
+        app.swagger_ui_oauth2_redirect_url: {"*"},
+        "/checkout": {"GET"},
+    },
     trace_roots=[os.path.dirname(__file__)],
 )
 

@@ -420,7 +420,7 @@ class RequestTracer:
 
     def __init__(
         self,
-        trace_roots: list[str],
+        trace_roots: set[str],
         capture_lines: bool = True,
         capture_branches: bool = True,
         diff_locals: bool = True,
@@ -429,7 +429,7 @@ class RequestTracer:
         """Initialize the request tracer.
 
         Args:
-            trace_roots: Directories containing application source files that
+            trace_roots: Set containing application source files that
                 should be traced.
             capture_lines: Whether to record source-line execution events.
             capture_branches: Whether to record ``if``/``elif``/``else``
@@ -439,7 +439,7 @@ class RequestTracer:
             max_events: Maximum number of events stored for a request before
                 tracing is marked as truncated.
         """
-        self.trace_roots = [os.path.abspath(path) for path in trace_roots]
+        self.trace_roots = {os.path.abspath(path) for path in trace_roots}
         self.capture_lines = capture_lines
         self.capture_branches = capture_branches
         self.diff_locals = diff_locals

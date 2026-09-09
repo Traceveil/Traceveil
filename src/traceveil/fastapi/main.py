@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import Any
 
 from fastapi import FastAPI
 from fastapi.responses import HTMLResponse
@@ -12,6 +13,8 @@ from traceveil.fastapi.traces_api import TraceveilAPI
 from traceveil.store import TraceStore
 from traceveil.tracer import RequestTracer
 
+IgnorePaths = dict[str, set[str]]
+
 
 class Traceveil:
     def __init__(
@@ -19,21 +22,32 @@ class Traceveil:
         app: FastAPI,
         store: TraceStore,
         *,
-        ignore_paths: list[str] | None = None,
-        trace_roots: list[str] | None = None,
+        trace_roots: set,
+        ignore_paths: IgnorePaths | None = None,
+        enabled: bool = True,
         capture_lines: bool = True,
         sample: Callable[[dict], bool] = lambda scope: True,
         max_events: int = 5000,
+        dependencies: Sequence[Callable[..., Any]] | None = None,
+        mount: bool = False,
+        add_trace_id_header: bool = False,
     ):
         self.app = app
         self.store = store
-        self.ignore_paths = set(ignore_paths or [])
+        self.mount = mount
+
+        self.ignore_paths = {
+            path: {method.upper() for method in methods}
+            for path, methods in (ignore_paths or {}).items()
+        }
+        self.dependencies = dependencies or []
+        self.add_trace_id_header = add_trace_id_header
 
         self.base_url = "/traceveil"
         self.api_base_url = f"{self.base_url}/api"
 
         self.tracer = RequestTracer(
-            trace_roots or ["."],
+            trace_roots,
             capture_lines=capture_lines,
             max_events=max_events,
         )
@@ -43,15 +57,18 @@ class Traceveil:
         )
 
         self.sample = sample
+        self.enabled = enabled
 
     def configure(self) -> Callable[[str], bool]:
-        if not self.store.dev_mode:
+        if not self.enabled:
             return lambda path: False
 
         self.endpoint_tag = "Traceveil services"
 
-        self._register_dashboard()
-        self._register_api()
+        if self.mount:
+            self._register_dashboard()
+            self._register_api()
+
         self._register_tracing_middleware()
         self._print_installation_info()
 
@@ -65,6 +82,7 @@ class Traceveil:
         @self.app.get(
             self.base_url,
             tags=[self.endpoint_tag],
+            dependencies=self.dependencies,
             summary="Open the Traceveil dashboard",
             description=(
                 "Serve the Traceveil web dashboard for browsing and inspecting "
@@ -75,19 +93,27 @@ class Traceveil:
             return HTMLResponse(content=dashboard_html)
 
     def _register_api(self) -> None:
-
         self.app.include_router(
             TraceveilAPI(store=self.store).router,
             prefix=self.api_base_url,
             tags=[self.endpoint_tag],
+            dependencies=self.dependencies,
         )
 
     def _register_tracing_middleware(self) -> None:
 
         def sample_excluding_self(scope) -> bool:
             path = scope.get("path", "")
+            method = scope.get("method", "")
 
-            if path.startswith(self.base_url) or path in self.ignore_paths:
+            if path.startswith(self.base_url):
+                return False
+
+            ignored_methods = self.ignore_paths.get(path, None)
+
+            if ignored_methods and (
+                "*" in ignored_methods or method in ignored_methods
+            ):
                 return False
 
             return self.sample(scope)
@@ -97,6 +123,7 @@ class Traceveil:
             tracer=self.tracer,
             store=self.store,
             sample=sample_excluding_self,
+            add_trace_id_header=self.add_trace_id_header,
         )
 
     def bypass_traceveil(self, path: str) -> bool:
@@ -114,59 +141,71 @@ class Traceveil:
 
     def _print_installation_info(self) -> None:
         """Print Traceveil installation information."""
-        print(
-            "\n"
-            "\033[1;36m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m\n"
-            "\033[1;36m  🔍 Traceveil\033[0m\n"
-            "\033[1;36m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m\n"
-            f"\033[1;32m  UI    \033[0m http://127.0.0.1:8000{self.base_url}\n"
-            f"\033[1;33m  Reserved Prefix      \033[0m {self.api_base_url}/*\n"
-            f"\033[1;31m  ⚠  Add to .gitignore: \033[0m {self.store.db_path}\n"
-            "\033[1;36m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m\n"
-        )
+        lines = [
+            "\n",
+            "\033[1;36m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m\n",
+            "\033[1;36m  🔍 Traceveil\033[0m\n",
+            "\033[1;36m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m\n",
+        ]
+
+        if not self.enabled:
+            lines.append("\033[1;33m  Status \033[0m Disabled\n")
+        else:
+            lines.append("\033[1;32m  Status \033[0m Enabled\n")
+
+            if self.mount:
+                lines.extend([
+                    f"\033[1;32m  UI    \033[0m {self.base_url}\n",
+                    f"\033[1;33m  API   \033[0m {self.api_base_url}\n",
+                ])
+            else:
+                lines.append("\033[1;33m  UI/API \033[0m Not mounted (mount=False)\n")
+
+        lines.extend([
+            f"\033[1;33m  Reserved Prefix \033[0m {self.base_url}/*\n",
+            f"\033[1;31m  ⚠  Add to .gitignore: \033[0m {self.store.db_path}\n",
+            "\033[1;36m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m\n",
+        ])
+
+        print("".join(lines))
 
 
 def configure_traceveil(
     app: FastAPI,
     store: TraceStore,
     *,
-    ignore_paths: list[str] | None = None,
-    trace_roots: list[str] | None = None,
-    capture_lines: bool = True,
+    enabled: bool = True,
+    trace_roots: list[str] = ["."],  # noqa: B006
+    ignore_paths: IgnorePaths | None = None,
     sample: Callable[[dict], bool] = lambda scope: True,
+    capture_lines: bool = True,
     max_events: int = 5000,
+    dependencies: Sequence[Callable[..., Any]] | None = None,
+    mount: bool = False,
+    add_trace_id_header: bool = False,
 ) -> Callable[[str], bool]:
-    """Configure Traceveil tracing and its dashboard on a FastAPI application.
-
-    The Traceveil dashboard and API are exposed under the ``/traceveil``
-    prefix. The returned callable can be passed to application middleware
-    to bypass Traceveil-owned paths.
+    """Configure Traceveil tracing and optionally mount its dashboard and API.
 
     Args:
         app: FastAPI application to instrument.
         store: TraceStore used to persist captured traces.
-        ignore_paths: Additional paths that should not be traced.
+        enabled: Controls whether Traceveil is enabled for the FastAPI application.
         trace_roots: Filesystem roots containing application code to trace.
+        ignore_paths: Additional paths that should not be traced.
         capture_lines: Whether to capture line-level execution events.
         sample: Callback used to determine whether a request should be traced.
         max_events: Maximum number of events recorded per request.
+        dependencies: FastAPI dependencies applied to the Traceveil dashboard
+            and API routes.
+        mount: Whether to expose the Traceveil dashboard and API routes.
+            Defaults to `False`.
+        add_trace_id_header: Whether to add the ``x-trace-id`` response header
+            to traced requests. Defaults to `False`.
 
     Returns:
         A callable that accepts a request path and returns ``True`` when
         the path belongs to Traceveil and should bypass application-level
         middleware.
-
-    Example:
-        >>> bypass_traceveil = configure_traceveil(app, store)
-        >>>
-        >>> bypass_traceveil("/traceveil")
-        True
-        >>> bypass_traceveil("/traceveil/api")
-        True
-        >>> bypass_traceveil("/traceveil/api/123")
-        True
-        >>> bypass_traceveil("/users")
-        False
     """
     return Traceveil(
         app,
@@ -175,5 +214,9 @@ def configure_traceveil(
         trace_roots=trace_roots,
         capture_lines=capture_lines,
         sample=sample,
+        enabled=enabled,
         max_events=max_events,
+        dependencies=dependencies,
+        mount=mount,
+        add_trace_id_header=add_trace_id_header,
     ).configure()

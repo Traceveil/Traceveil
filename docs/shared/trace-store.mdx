@@ -11,14 +11,13 @@ Learn how Traceveil encrypts trace data and how to generate and configure your F
 
 </Card>
 
-```python
+```python main.py
 import os
 
 from traceveil import TraceStore
 
 store = TraceStore(
     trace_encryption_key=os.environ["TRACE_ENCRYPTION_KEY"],
-    dev_mode=True,
     sqlite_db_path="mytraces.db",
 )
 ```
@@ -31,25 +30,6 @@ store = TraceStore(
 	See the [Encryption](/concepts/encryption) guide for instructions on generating and configuring the key.
 </ParamField>
 
-<ParamField path="dev_mode" type="boolean" default="false">
-	Controls whether Traceveil is enabled for the application.
-	<Accordion title="What happens when `dev_mode` is enabled?">
-
-		When set to `true`, Traceveil:
-
-		* Creates the Traceveil database and required tables.
-		* Registers the `/traceveil` dashboard endpoint.
-		* Registers the `/traceveil/api` trace-management endpoints.
-		* Installs the request tracing middleware.
-		* Captures and stores request traces according to your configuration.
-
-		When set to `false`, Traceveil does not create its database or routes, install tracing middleware, or capture and store traces.
-
-		<Warning>
-			Do not expose `/traceveil` or `/traceveil/api` to untrusted users. Trace data can contain sensitive application debugging information.
-		</Warning>
-	</Accordion>
-</ParamField>
 
 <ParamField path="sqlite_db_path" type="string" default="traces.db">
 	The path to the SQLite database used to store trace data.

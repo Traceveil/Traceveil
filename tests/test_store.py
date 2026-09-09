@@ -26,7 +26,6 @@ def make_store(
     return TraceStore(
         trace_encryption_key=FERNET_KEY,
         sqlite_db_path=str(tmp_path / "traces.db"),
-        dev_mode=True,
     )
 
 
@@ -236,5 +235,4 @@ def test_init_requires_valid_encryption_key_in_dev_mode(tmp_path: Path):
         TraceStore(
             trace_encryption_key="not-a-fernet-key",
             sqlite_db_path=str(tmp_path / "traces.db"),
-            dev_mode=True,
         )
