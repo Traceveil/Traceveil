@@ -3,10 +3,12 @@ from __future__ import annotations
 import ast
 import linecache
 import os
+import site
 import sys
 import threading
 import time
 import types
+from pathlib import Path
 
 from traceveil.context import current_buffer
 from traceveil.crypto import (
@@ -16,7 +18,26 @@ from traceveil.crypto import (
     redact_repr,
 )
 
-_SELF_FILE = os.path.abspath(__file__)
+_TRACEVEIL_ROOT = Path(__file__).resolve().parent
+
+
+def _get_excluded_roots() -> set[Path]:
+    """Return a set of paths that should be excluded from tracing."""
+
+    roots = {
+        Path(sys.prefix).resolve(),
+        Path(sys.base_prefix).resolve(),
+        _TRACEVEIL_ROOT,  # Exclude the traceveil package itself from tracing
+    }
+
+    if hasattr(site, "getsitepackages"):
+        roots.update(Path(path).resolve() for path in site.getsitepackages())
+
+    user_site = site.getusersitepackages()
+    if user_site:
+        roots.add(Path(user_site).resolve())
+
+    return roots
 
 
 def _safe_repr(value, max_len: int = 200) -> str:
@@ -429,8 +450,15 @@ class RequestTracer:
         self._file_index = _FileIndex()
 
         self._pending_branch: dict[int, int] = {}
+
         # frame id -> last emitted {"local:x": repr, "global:A": repr, ...}
         self._last_snapshot: dict[int, dict] = {}
+
+        # Always exclude the active Python environment and installed packages.
+        self._excluded_roots = _get_excluded_roots()
+
+        # Cache whether each filename is inside the tracing scope.
+        self._scope_cache: dict[str, bool] = {}
 
     def enable(self):
         """Enable tracing for the current thread.
@@ -458,25 +486,34 @@ class RequestTracer:
             sys.settrace(None)
 
     def _in_scope(self, filename: str) -> bool:
-        """Return whether a source file should be traced.
+        """Return whether a source file is inside the configured application roots.
 
-        Files outside the configured trace roots, pseudo-files, and the
-        tracer's own source file are excluded.
+        Results are cached by filename because this method is called for every
+        traced event. This avoids repeatedly resolving paths and checking
+        relative paths for the same source file.
         """
+        cached = self._scope_cache.get(filename)
 
-        if not filename:
-            return False
+        if cached is not None:
+            return cached
+
         # Don't trace pseudo files.
-        if filename[0] == "<":
+        if not filename or filename.startswith("<"):
+            self._scope_cache[filename] = False
             return False
 
-        # Never trace this tracer itself.
-        if filename == _SELF_FILE:
+        path = Path(filename).resolve()
+
+        # Never trace Python environment / installed packages.
+        if any(path.is_relative_to(root) for root in self._excluded_roots):
+            self._scope_cache[filename] = False
             return False
 
-        filename = os.path.abspath(filename)
+        # Only trace files inside configured application roots.
+        result = any(path.is_relative_to(root) for root in self.trace_roots)
 
-        return any(filename.startswith(root) for root in self.trace_roots)
+        self._scope_cache[filename] = result
+        return result
 
     def _clear_frame_state(self, frame):
         """Clear cached tracing state associated with a stack frame."""

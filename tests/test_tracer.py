@@ -11,6 +11,7 @@ import pytest
 from traceveil.context import RequestBuffer, current_buffer
 from traceveil.crypto import _REDACTED
 from traceveil.tracer import (
+    _TRACEVEIL_ROOT,
     RequestTracer,
     _capture_locals,
     _capture_source,
@@ -417,3 +418,28 @@ def test_request_tracer_stops_when_event_cap_is_reached():
 
     assert len(buffer.events) == 1
     assert buffer.truncated is True
+
+
+def test_trace_roots_dot_does_trace_local_file(tmp_path: Path):
+    local_file = tmp_path / "local_file.py"
+    local_file.write_text("print('hello')", encoding="utf-8")
+
+    tracer = RequestTracer(trace_roots=[str(tmp_path)])
+
+    assert tracer._in_scope(str(local_file))
+
+
+def test_trace_roots_exclude_virtual_environment():
+    import site
+
+    tracer = RequestTracer(trace_roots=["."])
+
+    assert not tracer._in_scope(site.getsitepackages()[0] + "/fastapi" + "/routing.py")
+
+
+def test_traceveil_package_is_excluded_from_tracing():
+    tracer = RequestTracer(trace_roots=["."])
+
+    tracer_file = _TRACEVEIL_ROOT / "tracer.py"
+
+    assert not tracer._in_scope(str(tracer_file))
