@@ -22,7 +22,7 @@ class Traceveil:
         app: FastAPI,
         store: TraceStore,
         *,
-        trace_roots: set,
+        trace_roots: frozenset[str],
         ignore_paths: IgnorePaths | None = None,
         enabled: bool = True,
         capture_lines: bool = True,
@@ -175,7 +175,7 @@ def configure_traceveil(
     store: TraceStore,
     *,
     enabled: bool = True,
-    trace_roots: list[str] = ["."],  # noqa: B006
+    trace_roots: frozenset[str] = {"."},
     ignore_paths: IgnorePaths | None = None,
     sample: Callable[[dict], bool] = lambda scope: True,
     capture_lines: bool = True,
