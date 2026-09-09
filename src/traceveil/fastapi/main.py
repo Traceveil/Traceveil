@@ -104,7 +104,7 @@ class Traceveil:
 
         def sample_excluding_self(scope) -> bool:
             path = scope.get("path", "")
-            method = scope.get("method", "")
+            method = scope.get("method", "").upper()
 
             if path.startswith(self.base_url):
                 return False
