@@ -106,7 +106,7 @@ class Traceveil:
             path = scope.get("path", "")
             method = scope.get("method", "").upper()
 
-            if path.startswith(self.base_url):
+            if self.bypass_traceveil(path):
                 return False
 
             ignored_methods = self.ignore_paths.get(path, None)
@@ -175,7 +175,7 @@ def configure_traceveil(
     store: TraceStore,
     *,
     enabled: bool = True,
-    trace_roots: frozenset[str] = {"."},
+    trace_roots: frozenset[str] = frozenset({"."}),
     ignore_paths: IgnorePaths | None = None,
     sample: Callable[[dict], bool] = lambda scope: True,
     capture_lines: bool = True,
