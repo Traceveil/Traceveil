@@ -147,7 +147,7 @@ bypass_traceveil = configure_traceveil(
     <Info>
         Traceveil automatically excludes its own routes from tracing, including:
 
-        ```
+        ```http
         /traceveil
         /traceveil/api
         /traceveil/api/<request_id>
@@ -209,7 +209,7 @@ bypass_traceveil = configure_traceveil(
 
     When enabled, Traceveil exposes:
 
-    ```
+    ```http
     /traceveil
     /traceveil/api
     ```
@@ -240,7 +240,7 @@ bypass_traceveil = configure_traceveil(
 
     When enabled, clients can use the trace ID from the response header to locate the corresponding request trace.
 
-    ```json
+    ```http
     x-trace-id: 01J...
     ```
 
@@ -298,7 +298,7 @@ When a request is traced, Traceveil adds an `x-trace-id` response header contain
 
 The Traceveil dashboard is available at:
 
-```
+```http
 http://127.0.0.1:8000/traceveil
 ```
 
@@ -306,7 +306,7 @@ The dashboard allows you to browse captured requests and inspect their execution
 
 Traceveil's API is available under:
 
-```
+```http
 /traceveil/api
 ```
 
@@ -368,11 +368,13 @@ app.add_middleware(
 ```
 
 Traceveil routes such as:
-```
+
+```http
 /traceveil
 /traceveil/api
-/traceveil/api/{request_id}
+/traceveil/api/<request_id>
 ```
+
 will bypass the rate-limiting middleware.
 
 This keeps Traceveil's dashboard and API from being affected by application-level rate limiting or similar middleware.
