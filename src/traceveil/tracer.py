@@ -283,11 +283,7 @@ class _FileIndex:
 
             tree = ast.parse(source, filename)
 
-        except (
-            OSError,
-            SyntaxError,
-            UnicodeDecodeError,
-        ):
+        except OSError, SyntaxError, UnicodeDecodeError:
             self._cache[filename] = result
             return result
 
@@ -405,33 +401,24 @@ class RequestTracer:
     capture function calls, source-line execution, local and global
     state changes, branch outcomes, return values, and exceptions.
 
-    ``sys.monitoring`` distinguishes a *genuine* function call/return
-    from a coroutine or generator merely *suspending* and later
-    *resuming* -- these are the separate ``PY_START``/``PY_RETURN`` and
-    ``PY_RESUME``/``PY_YIELD`` events. This tracer only ever registers
-    callbacks for ``PY_START``/``PY_RETURN``, so an ``async def``
-    endpoint that awaits real I/O many times over still produces exactly
-    one call event and one return event, not one pair per suspension.
+    Function entry and exit are represented by ``PY_START`` and
+    ``PY_RETURN`` only. ``PY_RESUME`` and ``PY_YIELD`` -- fired when a
+    coroutine or generator suspends and resumes -- are never
+    registered, so a call that awaits real I/O still produces exactly
+    one call event and one return event, regardless of how many times
+    it suspends internally.
 
-    A related side effect: the implicit ``StopIteration`` CPython uses
-    internally to end a generator/coroutine is routed by
-    ``sys.monitoring`` to its own ``STOP_ITERATION`` event, which this
-    tracer does not subscribe to. The old implementation, built on
-    ``sys.settrace``'s ``"exception"`` event, could not make that
-    distinction and would occasionally log a spurious ``StopIteration``
-    exception for a coroutine that actually finished normally.
-
-    Because ``sys.monitoring`` state belongs to the whole process rather
-    than to a single thread, enabling this tracer instruments every
-    thread at once -- including a worker thread a synchronous request
-    handler runs in (e.g. via Starlette's ``run_in_threadpool``). No
-    per-thread setup is required. Each event is still attributed to the
-    correct request by reading ``current_buffer`` (a ``ContextVar``),
-    which Starlette/anyio copy into that worker thread automatically.
+    ``sys.monitoring`` state belongs to the whole process rather than
+    to a single thread, so enabling this tracer instruments every
+    thread at once, including a worker thread a synchronous request
+    handler runs in (e.g. via Starlette's ``run_in_threadpool``). Each
+    event is attributed to the correct request by reading
+    ``current_buffer`` (a ``ContextVar``), which Starlette/anyio copy
+    into that worker thread automatically.
 
     Source metadata required by the tracer is obtained from a cached
-    ``_FileIndex``. This includes branch ranges, return statement lines,
-    and function-level global declarations.
+    ``_FileIndex``. This includes branch ranges and function-level
+    global declarations.
 
     Captured values and source assignments are passed through the
     redaction layer before being added to the request buffer. This
@@ -439,10 +426,9 @@ class RequestTracer:
     tokens, API keys, and credentials from being stored in the trace.
 
     Tracing is restricted to the configured application roots. A code
-    object outside those roots is identified the first time it runs and
-    is then permanently excluded via ``sys.monitoring.DISABLE`` for that
-    location, so steady-state overhead for third-party and stdlib code
-    approaches zero rather than paying a scope-check on every event.
+    object outside those roots is identified the first time it runs
+    and is then permanently excluded via ``sys.monitoring.DISABLE``
+    for that location.
     """
 
     def __init__(
@@ -474,12 +460,10 @@ class RequestTracer:
                 ``PROFILER_ID`` / ``OPTIMIZER_ID``). IDs ``3`` and ``4``
                 are unreserved; ``3`` is used by default to reduce the
                 chance of colliding with a debugger, ``coverage.py``, or
-                a profiler that happens to be attached at the same time
-                (e.g. during local development or CI). Multiple tools
+                a profiler attached at the same time. Multiple tools
                 with distinct IDs can monitor the same process
-                simultaneously without conflict. If this ID is already
-                taken, ``enable()`` will raise ``ValueError`` -- pass a
-                free one instead.
+                simultaneously. If this ID is already taken, ``enable()``
+                will raise ``ValueError`` -- pass a free one instead.
         """
 
         self.trace_roots = tuple(Path(path).resolve() for path in trace_roots)
@@ -509,8 +493,7 @@ class RequestTracer:
         self._configured_code_ids: set[int] = set()
 
         # sys.monitoring state is process-wide, not per-thread, so the
-        # enable/disable reference count is shared and lock-protected
-        # rather than kept in threading.local() as it was previously.
+        # enable/disable reference count is shared and lock-protected.
         self._enable_lock = threading.Lock()
         self._enable_count = 0
 
@@ -519,13 +502,9 @@ class RequestTracer:
 
         Nested calls are reference-counted so tracing remains active
         until the matching number of ``disable()`` calls has been made.
-        Because ``sys.monitoring`` has no per-thread concept, this
-        reference count -- unlike the previous ``sys.settrace``-based
-        implementation's ``threading.local()`` counter -- is shared and
-        protected by a lock, so it is safe to call from any thread and
-        from any number of concurrently running asyncio tasks. As a
-        consequence, tracing is active process-wide for as long as at
-        least one request is being traced anywhere, on any thread.
+        The reference count is shared across threads and protected by a
+        lock: tracing is active process-wide for as long as at least
+        one request is being traced anywhere, on any thread.
         """
         with self._enable_lock:
             if self._enable_count == 0:
@@ -552,14 +531,10 @@ class RequestTracer:
         ``PY_START`` and ``RAISE`` are activated globally, since a call
         or a raised exception can happen in code we haven't seen before
         and thus haven't been able to locally enable events for yet.
-        ``PY_RETURN`` and ``LINE`` are deliberately *not* activated
-        globally -- they are turned on per code object, the first time
-        each in-scope function is entered, via ``_ensure_local_events``.
-        This is what keeps line-level tracing from adding overhead to
-        code outside ``trace_roots``.
-
-        ``PY_RESUME``/``PY_YIELD`` are never registered at all -- see
-        the class docstring.
+        ``PY_RETURN`` and ``LINE`` are turned on per code object, the
+        first time each in-scope function is entered, via
+        ``_ensure_local_events``, which keeps line-level tracing from
+        adding overhead to code outside ``trace_roots``.
         """
         events = sys.monitoring.events
 
@@ -582,8 +557,7 @@ class RequestTracer:
         ``clear_tool_id`` tears down every event -- global and
         per-code-object -- and every callback registered under this
         tool id in one call. ``free_tool_id`` then releases the id so
-        another tool may claim it. The next ``enable()`` call starts
-        from a clean slate.
+        another tool may claim it.
         """
         sys.monitoring.clear_tool_id(self._tool_id)
         sys.monitoring.free_tool_id(self._tool_id)
@@ -622,12 +596,7 @@ class RequestTracer:
     def _ensure_local_events(self, code) -> None:
         """Turn on ``PY_RETURN``/``LINE`` for a single in-scope code object.
 
-        Called from ``_on_py_start`` the first time each in-scope
-        function is entered; a no-op on every subsequent call for that
-        same code object. Per ``sys.monitoring`` semantics, local events
-        add to whatever is enabled globally without needing to be (and
-        without being) turned on globally themselves, which is what
-        keeps these two events scoped to application code only.
+        A no-op on every call after the first for a given code object.
         """
         code_id = id(code)
 
@@ -656,11 +625,10 @@ class RequestTracer:
 
         Returns ``None`` when there is no request currently being
         traced, the buffer has already been marked truncated, or the
-        event cap has just been reached -- these are all per-request
-        conditions and must never cause a ``sys.monitoring.DISABLE`` to
-        be returned from a callback, since ``DISABLE`` is permanent and
-        process-wide and would incorrectly silence this code location
-        for every future request too.
+        event cap has just been reached. These are per-request
+        conditions and must never result in ``sys.monitoring.DISABLE``
+        being returned from a callback, since ``DISABLE`` is permanent
+        and process-wide.
         """
         buf = current_buffer.get()
 
@@ -763,18 +731,11 @@ class RequestTracer:
         }
 
     def _on_py_start(self, code, instruction_offset: int):
-        """Handle a ``PY_START`` event: genuine entry into a Python function.
+        """Handle a ``PY_START`` event: entry into a Python function.
 
-        Fires exactly once per real call. Unlike ``sys.settrace``'s
-        ``"call"`` event, this never fires again for the same call when
-        a coroutine or generator merely resumes after suspending on an
-        ``await`` or ``yield`` -- that's ``PY_RESUME``, an event this
-        tracer never subscribes to.
-
-        For a code object outside ``trace_roots``, returns
-        ``sys.monitoring.DISABLE`` so this exact call site is never
-        visited again -- safe because scope is a static property of the
-        file, not of any particular request.
+        Fires once per call. For a code object outside ``trace_roots``,
+        returns ``sys.monitoring.DISABLE`` so this exact call site is
+        never visited again.
         """
         if not self._in_scope(code.co_filename):
             return sys.monitoring.DISABLE
@@ -809,12 +770,10 @@ class RequestTracer:
         return None
 
     def _on_py_return(self, code, instruction_offset: int, retval):
-        """Handle a ``PY_RETURN`` event: genuine exit from a Python function.
+        """Handle a ``PY_RETURN`` event: exit from a Python function.
 
-        Fires exactly once per real return -- including the implicit
-        return at the end of a generator or coroutine that finishes
-        normally -- and never for a mid-function suspend (that's
-        ``PY_YIELD``, an event this tracer never subscribes to).
+        Fires once per return, including the implicit return at the end
+        of a generator or coroutine that finishes normally.
         """
         buf = self._active_buffer()
         if buf is None:
@@ -840,8 +799,8 @@ class RequestTracer:
         """Handle a ``LINE`` event: a new source line is about to execute.
 
         Only fires for code objects that ``_ensure_local_events`` has
-        enabled it for, i.e. in-scope code that has already been entered
-        at least once.
+        enabled it for, i.e. in-scope code that has already been
+        entered at least once.
         """
         buf = self._active_buffer()
         if buf is None:
@@ -877,13 +836,6 @@ class RequestTracer:
         checks scope on every occurrence and must never return
         ``sys.monitoring.DISABLE`` -- ``RAISE`` cannot be individually
         disabled per location.
-
-        ``sys.monitoring`` routes the implicit ``StopIteration`` used
-        internally to end a generator or coroutine to a separate
-        ``STOP_ITERATION`` event that this tracer does not subscribe
-        to, so -- unlike the old ``sys.settrace``-based ``"exception"``
-        event -- this never logs a spurious ``StopIteration`` for an
-        async function that simply finished normally.
         """
         if not self._in_scope(code.co_filename):
             return
