@@ -37,6 +37,7 @@ class ASGITracingMiddleware:
         app: FastAPI,
         tracer: RequestTracer,
         store: TraceStore,
+        add_trace_id_header: bool,
         sample: Callable[[dict], bool] = lambda scope: True,
     ):
         """
@@ -46,6 +47,7 @@ class ASGITracingMiddleware:
             app: The downstream FastAPI application.
             tracer: Tracer responsible for collecting execution events.
             store: Trace store used to persist captured request traces.
+            add_trace_id_header: If True, the middleware will add an "X-Trace-Id" header to the response.
             sample: Callback that determines whether a request should be
                 traced. It receives the ASGI scope and should return ``True``
                 to enable tracing for that request.
@@ -54,6 +56,7 @@ class ASGITracingMiddleware:
         self.tracer = tracer
         self.store = store
         self.sample = sample
+        self.add_trace_id_header = add_trace_id_header
 
     async def __call__(self, scope, receive, send):
         """Trace an HTTP request and persist its execution data."""
@@ -77,7 +80,9 @@ class ASGITracingMiddleware:
                 status_holder["code"] = message["status"]
 
                 headers = list(message.get("headers", []))
-                headers.append((b"x-trace-id", request_id.encode("ascii")))
+
+                if self.add_trace_id_header:
+                    headers.append((b"x-trace-id", request_id.encode("ascii")))
 
                 message = {**message, "headers": headers}
 
