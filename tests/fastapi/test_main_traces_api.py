@@ -2,29 +2,17 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from cryptography.fernet import Fernet
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.testclient import TestClient
 
+from tests.utils import ENDPOINT_TAG, TRACES_API, TRACES_UI, construct_store
 from traceveil.context import current_buffer
 from traceveil.fastapi import (
     configure_traceveil,
 )
 from traceveil.store import TraceStore
 
-TRACE_ROOTS = (str(Path(__file__).parent),)
-FERNET_KEY = Fernet.generate_key().decode()
-
-TRACES_UI = "/traceveil"
-TRACES_API = "/traceveil/api"
-ENDPOINT_TAG = "Traceveil services"
-
-
-def make_store(tmp_path: Path) -> TraceStore:
-    return TraceStore(
-        trace_encryption_key=FERNET_KEY,
-        sqlite_db_path=str(tmp_path / "traces.db"),
-    )
+TRACE_ROOTS = (str(Path(__file__)),)
 
 
 def save_trace(
@@ -78,7 +66,7 @@ def save_trace(
 
 def test_disabled_configure_traceveil(tmp_path: Path):
     app = FastAPI()
-    store = make_store(tmp_path)
+    store = construct_store(tmp_path)
 
     bypass_traceveil = configure_traceveil(
         app,
@@ -104,7 +92,7 @@ def test_configure_traceveil_applies_dependencies_to_mounted_routes(
 ):
 
     app = FastAPI()
-    store = make_store(tmp_path)
+    store = construct_store(tmp_path)
 
     async def require_traceveil_access(
         x_traceveil_auth: str | None = Header(default=None),
@@ -139,7 +127,7 @@ def test_configure_traceveil_does_not_mount_routes_and_checks_bypass_traceveil_f
     tmp_path: Path,
 ):
     app = FastAPI()
-    store = make_store(tmp_path)
+    store = construct_store(tmp_path)
 
     bypass_traceveil = configure_traceveil(
         app,
@@ -167,7 +155,7 @@ def test_configure_traceveil_mount_routes_and_checks_bypass_traceveil_for_tracev
     tmp_path: Path,
 ):
     app = FastAPI()
-    store = make_store(tmp_path)
+    store = construct_store(tmp_path)
 
     bypass_traceveil = configure_traceveil(
         app,
@@ -201,7 +189,7 @@ def test_configure_traceveil_mount_routes_ignore_paths_and_traces_mock_user_appl
     tmp_path: Path,
 ):
     app = FastAPI()
-    store = make_store(tmp_path)
+    store = construct_store(tmp_path)
 
     @app.get("/hello")
     async def hello_get():
@@ -292,7 +280,7 @@ def test_configure_traceveil_registers_traceveil_services(
     tmp_path: Path,
 ):
     app = FastAPI()
-    store = make_store(tmp_path)
+    store = construct_store(tmp_path)
 
     configure_traceveil(
         app, store, trace_roots=TRACE_ROOTS, sample=lambda scope: False, mount=True
@@ -314,7 +302,7 @@ def test_configure_traceveil_registers_traceveil_services(
 
 
 def test_trace_router_lists_filters_and_returns_details(tmp_path: Path):
-    store = make_store(tmp_path)
+    store = construct_store(tmp_path)
 
     save_trace(store, "req-1", path="/alpha", started_at="2026-08-27T08:00:00")
     save_trace(store, "req-2", path="/beta", started_at="2026-08-27T10:00:00")
@@ -347,7 +335,7 @@ def test_trace_router_lists_filters_and_returns_details(tmp_path: Path):
 
 
 def test_trace_router_delete_endpoints(tmp_path: Path):
-    store = make_store(tmp_path)
+    store = construct_store(tmp_path)
     save_trace(store, "req-1", path="/alpha")
     save_trace(store, "req-2", path="/beta")
 
@@ -366,7 +354,7 @@ def test_trace_router_delete_endpoints(tmp_path: Path):
 
 
 def test_trace_router_returns_404_for_missing_trace(tmp_path: Path):
-    store = make_store(tmp_path)
+    store = construct_store(tmp_path)
 
     app = FastAPI()
     configure_traceveil(app, store, trace_roots=TRACE_ROOTS, mount=True)

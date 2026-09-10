@@ -8,12 +8,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-from cryptography.fernet import Fernet
 from sqlalchemy import create_engine, inspect
 
+from tests.utils import construct_store
 from traceveil.store import TraceStore
-
-FERNET_KEY = Fernet.generate_key().decode()
 
 
 @dataclass
@@ -21,26 +19,6 @@ class TraceBuffer:
     request_id: str
     events: list[dict]
     truncated: bool = False
-
-
-def construct_store(tmp_path: Path) -> TraceStore:
-    """
-    Create a fresh TraceStore and verify lazy database initialization.
-
-    The helper verifies that neither the database file
-    nor the SQLAlchemy engine is created during construction.
-    """
-    db_path = tmp_path / "traces.db"
-
-    store = TraceStore(
-        trace_encryption_key=FERNET_KEY,
-        sqlite_db_path=str(db_path),
-    )
-
-    assert store.engine is None
-    assert not db_path.exists()
-
-    return store
 
 
 def make_meta(
@@ -279,18 +257,6 @@ def test_save_encrypts_sensitive_columns_at_rest(tmp_path: Path):
     assert raw_query_string.startswith("gAAAA")
     assert raw_exception.startswith("gAAAA")
     assert raw_event_data.startswith("gAAAA")
-
-
-# def test_save_skips_ignored_paths(tmp_path: Path):
-#     store = make_store(tmp_path, ignore_paths=["/health"])
-
-#     store.save(
-#         make_meta("req-1", path="/health"),
-#         TraceBuffer(request_id="req-1", events=[make_event(1)]),
-#     )
-
-#     assert store.get_requests() == []
-#     assert store.get_events("req-1") == []
 
 
 def test_get_requests_orders_by_started_at_desc_and_limits_results(tmp_path: Path):
