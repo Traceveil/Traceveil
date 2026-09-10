@@ -11,7 +11,6 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    is_dev: bool = Field(default=True, alias="IS_DEV")
     trace_encryption_key: str = Field(alias="TRACE_ENCRYPTION_KEY")
 
 

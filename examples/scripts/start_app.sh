@@ -15,7 +15,6 @@ if [ ! -f "$ENV_FILE" ]; then
 
     cat > "$ENV_FILE" <<EOF
 	
-IS_DEV=true
 TRACE_ENCRYPTION_KEY=$TRACE_ENCRYPTION_KEY
 EOF
 
