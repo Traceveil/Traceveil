@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Header, HTTPException
@@ -274,6 +275,157 @@ def test_configure_traceveil_mount_routes_ignore_paths_and_traces_mock_user_appl
     assert trace["request"]["status_code"] == 200
     assert trace["request"]["exception"] is None
     assert trace["events"]
+
+
+def test_traceveil_traces_sync_and_async_fastapi_endpoints(tmp_path: Path):
+    app = FastAPI()
+    store = construct_store(tmp_path)
+
+    configure_traceveil(
+        app,
+        store,
+        trace_roots=TRACE_ROOTS,
+        mount=True,
+        add_trace_id_header=True,
+    )
+
+    @app.get("/sync")
+    def sync_endpoint():
+        value = 10
+        return {"value": value}
+
+    @app.get("/async")
+    async def async_endpoint():
+        await asyncio.sleep(0)
+        value = 20
+        return {"value": value}
+
+    client = TestClient(app)
+
+    sync_response = client.get("/sync")
+    async_response = client.get("/async")
+
+    assert sync_response.status_code == 200
+    assert async_response.status_code == 200
+
+    sync_trace_id = sync_response.headers["x-trace-id"]
+    async_trace_id = async_response.headers["x-trace-id"]
+
+    sync_trace_response = client.get(f"{TRACES_API}/{sync_trace_id}")
+    async_trace_response = client.get(f"{TRACES_API}/{async_trace_id}")
+
+    assert sync_trace_response.status_code == 200
+    assert async_trace_response.status_code == 200
+
+    sync_trace = sync_trace_response.json()
+    async_trace = async_trace_response.json()
+
+    assert any(
+        event["type"] == "call" and event["func"] == "sync_endpoint"
+        for event in sync_trace["events"]
+    )
+    assert any(
+        event["type"] == "return" and event["func"] == "sync_endpoint"
+        for event in sync_trace["events"]
+    )
+
+    assert any(
+        event["type"] == "call" and event["func"] == "async_endpoint"
+        for event in async_trace["events"]
+    )
+    assert any(
+        event["type"] == "return" and event["func"] == "async_endpoint"
+        for event in async_trace["events"]
+    )
+
+
+def test_traceveil_traces_async_endpoint_without_spurious_resume_events(
+    tmp_path: Path,
+):
+    app = FastAPI()
+    store = construct_store(tmp_path)
+
+    configure_traceveil(
+        app,
+        store,
+        trace_roots=TRACE_ROOTS,
+        mount=True,
+        add_trace_id_header=True,
+    )
+
+    @app.get("/async")
+    async def async_endpoint():
+        first = 10
+        await asyncio.sleep(0)
+        second = 20
+        await asyncio.sleep(0)
+        return first + second
+
+    client = TestClient(app)
+
+    response = client.get("/async")
+
+    assert response.status_code == 200
+    assert response.json() == 30
+
+    trace_id = response.headers["x-trace-id"]
+
+    trace_response = client.get(f"{TRACES_API}/{trace_id}")
+
+    assert trace_response.status_code == 200
+
+    trace = trace_response.json()
+    endpoint_events = [
+        event for event in trace["events"] if event["func"] == "async_endpoint"
+    ]
+
+    assert sum(event["type"] == "call" for event in endpoint_events) == 1
+    assert sum(event["type"] == "return" for event in endpoint_events) == 1
+    assert endpoint_events[-1]["data"] == '{"return_value": "30"}'
+
+    assert not any(event["type"] in {"resume", "yield"} for event in endpoint_events)
+
+
+def test_traceveil_traces_sync_endpoint_in_threadpool(tmp_path: Path):
+    app = FastAPI()
+    store = construct_store(tmp_path)
+
+    configure_traceveil(
+        app,
+        store,
+        trace_roots=TRACE_ROOTS,
+        mount=True,
+        add_trace_id_header=True,
+    )
+
+    @app.get("/sync")
+    def sync_endpoint():
+        value = 42
+        return value
+
+    client = TestClient(app)
+
+    response = client.get("/sync")
+
+    assert response.status_code == 200
+    assert response.json() == 42
+
+    trace_id = response.headers["x-trace-id"]
+
+    trace_response = client.get(f"{TRACES_API}/{trace_id}")
+
+    assert trace_response.status_code == 200
+
+    trace = trace_response.json()
+
+    endpoint_events = [
+        event for event in trace["events"] if event["func"] == "sync_endpoint"
+    ]
+
+    assert any(event["type"] == "call" for event in endpoint_events)
+    assert any(event["type"] == "return" for event in endpoint_events)
+
+    assert endpoint_events[-1]["data"] == '{"return_value": "42"}'
 
 
 def test_configure_traceveil_registers_traceveil_services(

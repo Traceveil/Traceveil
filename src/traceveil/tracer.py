@@ -400,9 +400,34 @@ def _in_range(lineno: int, rng) -> bool:
 class RequestTracer:
     """Trace Python application execution for the current request.
 
-    Uses ``sys.settrace`` to capture function calls, source-line execution,
-    local and global state changes, branch outcomes, return values, and
-    exceptions.
+    Uses :mod:`sys.monitoring` (`PEP 669
+    <https://peps.python.org/pep-0669/>`_, added in Python 3.12) to
+    capture function calls, source-line execution, local and global
+    state changes, branch outcomes, return values, and exceptions.
+
+    ``sys.monitoring`` distinguishes a *genuine* function call/return
+    from a coroutine or generator merely *suspending* and later
+    *resuming* -- these are the separate ``PY_START``/``PY_RETURN`` and
+    ``PY_RESUME``/``PY_YIELD`` events. This tracer only ever registers
+    callbacks for ``PY_START``/``PY_RETURN``, so an ``async def``
+    endpoint that awaits real I/O many times over still produces exactly
+    one call event and one return event, not one pair per suspension.
+
+    A related side effect: the implicit ``StopIteration`` CPython uses
+    internally to end a generator/coroutine is routed by
+    ``sys.monitoring`` to its own ``STOP_ITERATION`` event, which this
+    tracer does not subscribe to. The old implementation, built on
+    ``sys.settrace``'s ``"exception"`` event, could not make that
+    distinction and would occasionally log a spurious ``StopIteration``
+    exception for a coroutine that actually finished normally.
+
+    Because ``sys.monitoring`` state belongs to the whole process rather
+    than to a single thread, enabling this tracer instruments every
+    thread at once -- including a worker thread a synchronous request
+    handler runs in (e.g. via Starlette's ``run_in_threadpool``). No
+    per-thread setup is required. Each event is still attributed to the
+    correct request by reading ``current_buffer`` (a ``ContextVar``),
+    which Starlette/anyio copy into that worker thread automatically.
 
     Source metadata required by the tracer is obtained from a cached
     ``_FileIndex``. This includes branch ranges, return statement lines,
@@ -413,9 +438,11 @@ class RequestTracer:
     prevents values associated with sensitive names such as passwords,
     tokens, API keys, and credentials from being stored in the trace.
 
-    Tracing is restricted to the configured application roots and can
-    be limited by disabling line or branch capture and by setting a
-    maximum event count.
+    Tracing is restricted to the configured application roots. A code
+    object outside those roots is identified the first time it runs and
+    is then permanently excluded via ``sys.monitoring.DISABLE`` for that
+    location, so steady-state overhead for third-party and stdlib code
+    approaches zero rather than paying a scope-check on every event.
     """
 
     def __init__(
@@ -425,6 +452,7 @@ class RequestTracer:
         capture_branches: bool = True,
         diff_locals: bool = True,
         max_events: int = 5000,
+        tool_id: int = 3,
     ):
         """Initialize the request tracer.
 
@@ -438,14 +466,30 @@ class RequestTracer:
                 changed since the previous traced line.
             max_events: Maximum number of events stored for a request before
                 tracing is marked as truncated.
+            tool_id: The ``sys.monitoring`` tool identifier (0-5) this
+                tracer registers under. IDs ``0``, ``1``, ``2``, and ``5``
+                are reserved by convention for a debugger, coverage tool,
+                profiler, and optimizer respectively
+                (``sys.monitoring.DEBUGGER_ID`` / ``COVERAGE_ID`` /
+                ``PROFILER_ID`` / ``OPTIMIZER_ID``). IDs ``3`` and ``4``
+                are unreserved; ``3`` is used by default to reduce the
+                chance of colliding with a debugger, ``coverage.py``, or
+                a profiler that happens to be attached at the same time
+                (e.g. during local development or CI). Multiple tools
+                with distinct IDs can monitor the same process
+                simultaneously without conflict. If this ID is already
+                taken, ``enable()`` will raise ``ValueError`` -- pass a
+                free one instead.
         """
+
         self.trace_roots = tuple(Path(path).resolve() for path in trace_roots)
         self.capture_lines = capture_lines
         self.capture_branches = capture_branches
         self.diff_locals = diff_locals
         self.max_events = max_events
 
-        self._thread_state = threading.local()
+        self._tool_id = tool_id
+        self._tool_name = "traceveil"
 
         self._file_index = _FileIndex()
 
@@ -460,30 +504,90 @@ class RequestTracer:
         # Cache whether each filename is inside the tracing scope.
         self._scope_cache: dict[str, bool] = {}
 
+        # id(code) for code objects that have already had PY_RETURN/LINE
+        # locally enabled, so _ensure_local_events() is a no-op afterwards.
+        self._configured_code_ids: set[int] = set()
+
+        # sys.monitoring state is process-wide, not per-thread, so the
+        # enable/disable reference count is shared and lock-protected
+        # rather than kept in threading.local() as it was previously.
+        self._enable_lock = threading.Lock()
+        self._enable_count = 0
+
     def enable(self):
-        """Enable tracing for the current thread.
+        """Enable tracing for the whole process.
 
-        Nested calls are reference-counted so tracing remains active until
-        the matching number of ``disable()`` calls has been made.
+        Nested calls are reference-counted so tracing remains active
+        until the matching number of ``disable()`` calls has been made.
+        Because ``sys.monitoring`` has no per-thread concept, this
+        reference count -- unlike the previous ``sys.settrace``-based
+        implementation's ``threading.local()`` counter -- is shared and
+        protected by a lock, so it is safe to call from any thread and
+        from any number of concurrently running asyncio tasks. As a
+        consequence, tracing is active process-wide for as long as at
+        least one request is being traced anywhere, on any thread.
         """
-        count = getattr(self._thread_state, "count", 0)
+        with self._enable_lock:
+            if self._enable_count == 0:
+                self._install_monitoring()
 
-        if count == 0:
-            sys.settrace(self._trace)
-
-        self._thread_state.count = count + 1
+            self._enable_count += 1
 
     def disable(self):
-        """Disable tracing for the current thread.
+        """Disable tracing for the whole process.
 
         Tracing is removed only when the corresponding enable/disable
-        reference count reaches zero.
+        reference count reaches zero, i.e. once no request is being
+        traced anywhere in the process.
         """
-        count = max(getattr(self._thread_state, "count", 0) - 1, 0)
-        self._thread_state.count = count
+        with self._enable_lock:
+            self._enable_count = max(self._enable_count - 1, 0)
 
-        if count == 0:
-            sys.settrace(None)
+            if self._enable_count == 0:
+                self._uninstall_monitoring()
+
+    def _install_monitoring(self) -> None:
+        """Register this tracer's callbacks and activate its events.
+
+        ``PY_START`` and ``RAISE`` are activated globally, since a call
+        or a raised exception can happen in code we haven't seen before
+        and thus haven't been able to locally enable events for yet.
+        ``PY_RETURN`` and ``LINE`` are deliberately *not* activated
+        globally -- they are turned on per code object, the first time
+        each in-scope function is entered, via ``_ensure_local_events``.
+        This is what keeps line-level tracing from adding overhead to
+        code outside ``trace_roots``.
+
+        ``PY_RESUME``/``PY_YIELD`` are never registered at all -- see
+        the class docstring.
+        """
+        events = sys.monitoring.events
+
+        sys.monitoring.use_tool_id(self._tool_id, self._tool_name)
+
+        sys.monitoring.register_callback(
+            self._tool_id, events.PY_START, self._on_py_start
+        )
+        sys.monitoring.register_callback(
+            self._tool_id, events.PY_RETURN, self._on_py_return
+        )
+        sys.monitoring.register_callback(self._tool_id, events.LINE, self._on_line)
+        sys.monitoring.register_callback(self._tool_id, events.RAISE, self._on_raise)
+
+        sys.monitoring.set_events(self._tool_id, events.PY_START | events.RAISE)
+
+    def _uninstall_monitoring(self) -> None:
+        """Unregister this tracer from ``sys.monitoring``.
+
+        ``clear_tool_id`` tears down every event -- global and
+        per-code-object -- and every callback registered under this
+        tool id in one call. ``free_tool_id`` then releases the id so
+        another tool may claim it. The next ``enable()`` call starts
+        from a clean slate.
+        """
+        sys.monitoring.clear_tool_id(self._tool_id)
+        sys.monitoring.free_tool_id(self._tool_id)
+        self._configured_code_ids.clear()
 
     def _in_scope(self, filename: str) -> bool:
         """Return whether a source file is inside the configured application roots.
@@ -515,11 +619,59 @@ class RequestTracer:
         self._scope_cache[filename] = result
         return result
 
-    def _clear_frame_state(self, frame):
+    def _ensure_local_events(self, code) -> None:
+        """Turn on ``PY_RETURN``/``LINE`` for a single in-scope code object.
+
+        Called from ``_on_py_start`` the first time each in-scope
+        function is entered; a no-op on every subsequent call for that
+        same code object. Per ``sys.monitoring`` semantics, local events
+        add to whatever is enabled globally without needing to be (and
+        without being) turned on globally themselves, which is what
+        keeps these two events scoped to application code only.
+        """
+        code_id = id(code)
+
+        if code_id in self._configured_code_ids:
+            return
+
+        self._configured_code_ids.add(code_id)
+
+        events = sys.monitoring.events
+        local_events = events.PY_RETURN
+
+        if self.capture_lines or self.capture_branches:
+            local_events |= events.LINE
+
+        sys.monitoring.set_local_events(self._tool_id, code, local_events)
+
+    def _clear_frame_state(self, frame) -> None:
         """Clear cached tracing state associated with a stack frame."""
         fid = id(frame)
         self._pending_branch.pop(fid, None)
         self._last_snapshot.pop(fid, None)
+
+    def _active_buffer(self):
+        """Return the current request's buffer, or ``None`` if this event
+        should not be recorded.
+
+        Returns ``None`` when there is no request currently being
+        traced, the buffer has already been marked truncated, or the
+        event cap has just been reached -- these are all per-request
+        conditions and must never cause a ``sys.monitoring.DISABLE`` to
+        be returned from a callback, since ``DISABLE`` is permanent and
+        process-wide and would incorrectly silence this code location
+        for every future request too.
+        """
+        buf = current_buffer.get()
+
+        if buf is None or buf.truncated:
+            return None
+
+        if len(buf.events) >= self.max_events:
+            buf.truncated = True
+            return None
+
+        return buf
 
     def _resolve_pending_branch(self, frame, buf, ts_ms):
         """
@@ -610,128 +762,151 @@ class RequestTracer:
             },
         }
 
-    def _trace(self, frame, event, arg):
-        """Process a Python tracing event and append it to the request buffer.
+    def _on_py_start(self, code, instruction_offset: int):
+        """Handle a ``PY_START`` event: genuine entry into a Python function.
 
-        Handles function calls, source-line execution, returns, and
-        exceptions. Values captured by the tracer are passed through the
-        redaction layer before being stored.
+        Fires exactly once per real call. Unlike ``sys.settrace``'s
+        ``"call"`` event, this never fires again for the same call when
+        a coroutine or generator merely resumes after suspending on an
+        ``await`` or ``yield`` -- that's ``PY_RESUME``, an event this
+        tracer never subscribes to.
 
-        Args:
-            frame: Current Python execution frame.
-            event: Trace event type such as ``call``, ``line``, ``return``,
-                or ``exception``.
-            arg: Event-specific value supplied by ``sys.settrace``.
-
-        Returns:
-            The trace callback for continued tracing, or ``None`` when
-            tracing should stop for the current frame.
+        For a code object outside ``trace_roots``, returns
+        ``sys.monitoring.DISABLE`` so this exact call site is never
+        visited again -- safe because scope is a static property of the
+        file, not of any particular request.
         """
-        buf = current_buffer.get()
+        if not self._in_scope(code.co_filename):
+            return sys.monitoring.DISABLE
 
-        if buf is None or buf.truncated:
+        self._ensure_local_events(code)
+
+        buf = self._active_buffer()
+        if buf is None:
             return None
 
-        # Event cap.
-        if len(buf.events) >= self.max_events:
-            buf.truncated = True
-            return None
-
-        # Ignore frames outside our application.
-        if not self._in_scope(frame.f_code.co_filename):
-            return self._trace if event == "call" else None
+        frame = sys._getframe(1)
+        self._clear_frame_state(frame)  # defend against frame-id reuse
 
         ts_ms = (time.perf_counter() - buf.start_perf) * 1000
+        buf.seq += 1
+        arg_names = code.co_varnames[: code.co_argcount]
+        args = {
+            name: redact_repr(name, _safe_repr(frame.f_locals[name]))
+            for name in arg_names
+            if name in frame.f_locals
+        }
 
-        code = frame.f_code
+        buf.events.append({
+            "seq": buf.seq,
+            "type": "call",
+            "func": code.co_name,
+            "file": code.co_filename,
+            "line": frame.f_lineno,
+            "ts_ms": ts_ms,
+            "data": {"args": args},
+        })
+        return None
 
-        # FUNCTION CALL
-        if event == "call":
-            self._clear_frame_state(frame)  # defend against frame-id reuse
+    def _on_py_return(self, code, instruction_offset: int, retval):
+        """Handle a ``PY_RETURN`` event: genuine exit from a Python function.
+
+        Fires exactly once per real return -- including the implicit
+        return at the end of a generator or coroutine that finishes
+        normally -- and never for a mid-function suspend (that's
+        ``PY_YIELD``, an event this tracer never subscribes to).
+        """
+        buf = self._active_buffer()
+        if buf is None:
+            return
+
+        frame = sys._getframe(1)
+        self._clear_frame_state(frame)
+
+        ts_ms = (time.perf_counter() - buf.start_perf) * 1000
+        buf.seq += 1
+        buf.events.append({
+            "seq": buf.seq,
+            "type": "return",
+            "func": code.co_name,
+            "file": code.co_filename,
+            "line": frame.f_lineno,
+            "ts_ms": ts_ms,
+            "data": {"return_value": _safe_repr(retval)},
+        })
+        return
+
+    def _on_line(self, code, line_number: int):
+        """Handle a ``LINE`` event: a new source line is about to execute.
+
+        Only fires for code objects that ``_ensure_local_events`` has
+        enabled it for, i.e. in-scope code that has already been entered
+        at least once.
+        """
+        buf = self._active_buffer()
+        if buf is None:
+            return
+
+        frame = sys._getframe(1)
+        ts_ms = (time.perf_counter() - buf.start_perf) * 1000
+
+        if self.capture_branches:
+            self._resolve_pending_branch(frame, buf, ts_ms)
+
+            file_index = self._file_index.for_file(code.co_filename)
+            if line_number in file_index.branches:
+                self._pending_branch[id(frame)] = line_number
+
+        if self.capture_lines:
             buf.seq += 1
-            arg_names = code.co_varnames[: code.co_argcount]
-            args = {
-                name: redact_repr(name, _safe_repr(frame.f_locals[name]))
-                for name in arg_names
-                if name in frame.f_locals
-            }
-
             buf.events.append({
                 "seq": buf.seq,
-                "type": "call",
+                "type": "line",
                 "func": code.co_name,
                 "file": code.co_filename,
-                "line": frame.f_lineno,
+                "line": line_number,
                 "ts_ms": ts_ms,
-                "data": {"args": args},
+                "data": self._capture_line_data(frame),
             })
+        return
 
-            return self._trace
+    def _on_raise(self, code, instruction_offset: int, exception: BaseException):
+        """Handle a ``RAISE`` event: an exception was raised in traced code.
 
-        # SOURCE LINE
-        elif event == "line":
-            # Resolve previous branch.
-            if self.capture_branches:
-                self._resolve_pending_branch(frame, buf, ts_ms)
+        ``RAISE`` is a global (not per-code-object) event, so this
+        checks scope on every occurrence and must never return
+        ``sys.monitoring.DISABLE`` -- ``RAISE`` cannot be individually
+        disabled per location.
 
-                file_index = self._file_index.for_file(code.co_filename)
+        ``sys.monitoring`` routes the implicit ``StopIteration`` used
+        internally to end a generator or coroutine to a separate
+        ``STOP_ITERATION`` event that this tracer does not subscribe
+        to, so -- unlike the old ``sys.settrace``-based ``"exception"``
+        event -- this never logs a spurious ``StopIteration`` for an
+        async function that simply finished normally.
+        """
+        if not self._in_scope(code.co_filename):
+            return
 
-                if frame.f_lineno in file_index.branches:
-                    self._pending_branch[id(frame)] = frame.f_lineno
+        buf = self._active_buffer()
+        if buf is None:
+            return
 
-            # Return statements are represented by the return event,
-            # which contains the evaluated return value.
-            if self.capture_lines:
-                buf.seq += 1
+        frame = sys._getframe(1)
+        self._clear_frame_state(frame)
 
-                buf.events.append({
-                    "seq": buf.seq,
-                    "type": "line",
-                    "func": code.co_name,
-                    "file": code.co_filename,
-                    "line": frame.f_lineno,
-                    "ts_ms": ts_ms,
-                    "data": self._capture_line_data(frame),
-                })
-
-            return self._trace
-
-        # RETURN
-        elif event == "return":
-            self._clear_frame_state(frame)
-
-            buf.seq += 1
-
-            buf.events.append({
-                "seq": buf.seq,
-                "type": "return",
-                "func": code.co_name,
-                "file": code.co_filename,
-                "line": frame.f_lineno,
-                "ts_ms": ts_ms,
-                "data": {"return_value": _safe_repr(arg)},
-            })
-
-            return None
-
-        # EXCEPTION
-        elif event == "exception":
-            self._clear_frame_state(frame)
-            buf.seq += 1
-            exc_type, exc_value, _tb = arg
-            buf.events.append({
-                "seq": buf.seq,
-                "type": "exception",
-                "func": code.co_name,
-                "file": code.co_filename,
-                "line": frame.f_lineno,
-                "ts_ms": ts_ms,
-                "data": {
-                    "exc_type": exc_type.__name__,
-                    "exc_value": _safe_repr(exc_value),
-                },
-            })
-
-            return self._trace
-
-        return self._trace
+        ts_ms = (time.perf_counter() - buf.start_perf) * 1000
+        buf.seq += 1
+        buf.events.append({
+            "seq": buf.seq,
+            "type": "exception",
+            "func": code.co_name,
+            "file": code.co_filename,
+            "line": frame.f_lineno,
+            "ts_ms": ts_ms,
+            "data": {
+                "exc_type": type(exception).__name__,
+                "exc_value": _safe_repr(exception),
+            },
+        })
+        return
