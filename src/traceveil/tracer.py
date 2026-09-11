@@ -217,7 +217,7 @@ def _capture_source(filename: str, lineno: int) -> str:
             elif isinstance(node, ast.AugAssign) and _target_contains_sensitive_name(
                 node.target
             ):
-                return source.split("=", 1)[0].rstrip() + f" {_REDACTED}"
+                return source.split("=", 1)[0].rstrip() + f"= {_REDACTED}"
             elif isinstance(node, ast.Raise) and node.exc is not None:
                 return _redact_raise_source(source, node.exc)
         return source

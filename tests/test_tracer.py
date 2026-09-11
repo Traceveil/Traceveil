@@ -31,35 +31,25 @@ class BrokenRepr:
         raise ValueError("boom")
 
 
-def helper_for_capture_locals():
-    username = "ada"
-    password = "hidden"
-    __dunder = "skip me"
-    frame = sys._getframe()
-    return _capture_locals(frame), (username, password, __dunder)
-
-
-def helper_that_raises():
-    raise RuntimeError("boom")
-
-
-def helper_with_many_lines():
-    total = 0
-
-    for number in range(3):
-        total += number
-
-    return total
-
-
 def test_safe_repr_redacts_handles_errors_and_truncates():
     assert _safe_repr({"api_token": "abc"}) == "{'api_token': '***REDACTED***'}"
     assert _safe_repr(BrokenRepr()) == "<unrepr-able: ValueError>"
     assert _safe_repr("abcdef", max_len=5) == "'abcd...(truncated)"
 
 
+def helper_for_capture_locals():
+    username = "ada"
+    password = "hidden"
+    __dunder = "skip me"
+    print(username, password, __dunder)
+
+    frame = sys._getframe()
+    return _capture_locals(frame)
+
+
 def test_capture_locals_redacts_sensitive_names_and_skips_dunders():
-    captured, _dunder = helper_for_capture_locals()
+
+    captured = helper_for_capture_locals()
 
     assert captured["username"] == "'ada'"
     assert captured["password"] == _REDACTED
@@ -78,6 +68,8 @@ def test_capture_source_redacts_sensitive_assignment_targets(tmp_path: Path):
         "password: str = 'hidden'\n"
         "obj.password = 'hidden'\n"
         "obj.username = 'Ada'\n"
+        "id += 10\n"
+        "password += 'secret'\n"
         "if True:\n"
         "return JSONResponse(\n",
         encoding="utf-8",
@@ -95,8 +87,10 @@ def test_capture_source_redacts_sensitive_assignment_targets(tmp_path: Path):
     assert _capture_source(str(source_path), 6) == f"password: str = {_REDACTED}"
     assert _capture_source(str(source_path), 7) == f"obj.password = {_REDACTED}"
     assert _capture_source(str(source_path), 8) == "obj.username = 'Ada'"
-    assert _capture_source(str(source_path), 9) == "if True:"
-    assert _capture_source(str(source_path), 10) == "return JSONResponse("
+    assert _capture_source(str(source_path), 9) == "id += 10"
+    assert _capture_source(str(source_path), 10) == f"password += {_REDACTED}"
+    assert _capture_source(str(source_path), 11) == "if True:"
+    assert _capture_source(str(source_path), 12) == "return JSONResponse("
 
 
 def test__target_contains_sensitive_name_handles_nested_targets():
@@ -124,9 +118,7 @@ def test__target_contains_sensitive_name_handles_nested_targets():
     )
 
 
-def test_file_index_finds_branches_and_caches_result(
-    tmp_path: Path,
-):
+def test_file_index_finds_branches_and_caches_result(tmp_path: Path):
     source_path = tmp_path / "branches.py"
 
     source_path.write_text(
@@ -135,6 +127,7 @@ def test_file_index_finds_branches_and_caches_result(
         "    if value > 0:\n"
         "        return 'positive'\n"
         "    else:\n"
+        "        a = 10\n"
         "        return 'other'\n"
         "\n"
         "    if value == 2:\n"
@@ -151,43 +144,39 @@ def test_file_index_finds_branches_and_caches_result(
 
     assert first is second
 
+    # branches[lineno]
     assert first.branches[3] == {
         "true": (4, 4),
-        "false": (6, 6),
+        "false": (6, 7),
     }
-
-    assert first.branches[8] == {
-        "true": (9, 9),
+    assert first.branches[9] == {
+        "true": (10, 10),
         "false": None,
     }
 
 
-def test_file_index_finds_return_lines(
-    tmp_path: Path,
-):
-    source_path = tmp_path / "returns.py"
+# def test_file_index_finds_return_lines(tmp_path: Path):
+#     source_path = tmp_path / "returns.py"
 
-    source_path.write_text(
-        "def simple():\n"
-        "    value = 1\n"
-        "    return value\n"
-        "\n"
-        "def multiline():\n"
-        "    value = 1\n"
-        "    return SomeResponse(\n"
-        "        value=value,\n"
-        "    )\n",
-        encoding="utf-8",
-    )
+#     source_path.write_text(
+#         "def simple():\n"
+#         "    value = 1\n"
+#         "    return value\n"
+#         "\n"
+#         "def multiline():\n"
+#         "    value = 1\n"
+#         "    return SomeResponse(\n"
+#         "        value=value,\n"
+#         "    )\n",
+#         encoding="utf-8",
+#     )
 
-    # index = _FileIndex()
-    # data = index.for_file(str(source_path))
-    # assert data.return_lines == {3, 7}
+#     index = _FileIndex()
+#     data = index.for_file(str(source_path))
+#     assert data.return_lines == {3, 7}
 
 
-def test_file_index_tracks_global_declarations_without_nested_leaks(
-    tmp_path: Path,
-):
+def test_file_index_tracks_global_declarations_without_nested_leaks(tmp_path: Path):
     source_path = tmp_path / "globals.py"
 
     source_path.write_text(
@@ -208,14 +197,13 @@ def test_file_index_tracks_global_declarations_without_nested_leaks(
     data = index.for_file(str(source_path))
 
     assert data.global_declarations[1] == frozenset({"SHARED"})
+    assert data.global_declarations[3] == frozenset({"INNER_ONLY"})
     assert data.global_declarations[8] == frozenset({"ASYNC_SHARED"})
 
     assert "INNER_ONLY" not in data.global_declarations[1]
 
 
-def test_global_decl_index_uses_decorator_line_for_decorated_functions(
-    tmp_path: Path,
-):
+def test_global_decl_index_uses_decorator_line_for_decorated_functions(tmp_path: Path):
     source_path = tmp_path / "globals.py"
     source_path.write_text(
         "def decorator(func):\n"
@@ -234,9 +222,7 @@ def test_global_decl_index_uses_decorator_line_for_decorated_functions(
     assert file_index.global_declarations[4] == frozenset({"SHARED"})
 
 
-def test_file_index_returns_empty_data_for_missing_file(
-    tmp_path: Path,
-):
+def test_file_index_returns_empty_data_for_missing_file(tmp_path: Path):
     index = _FileIndex()
 
     data = index.for_file(str(tmp_path / "missing.py"))
@@ -344,6 +330,10 @@ def test_request_tracer_redacts_sensitive_return_values():
     )
 
 
+def helper_that_raises():
+    raise RuntimeError("boom")
+
+
 def test_request_tracer_records_exception_events_and_clears_trace():
     tracer = RequestTracer([Path(__file__).parent], max_events=100)
 
@@ -402,6 +392,15 @@ def test_redact_raise_source_preserves_existing_exception_variable():
     assert _redact_raise_source(source, raise_node.exc) == source
 
 
+def helper_with_many_lines():
+    total = 0
+
+    for number in range(3):
+        total += number
+
+    return total
+
+
 def test_request_tracer_stops_when_event_cap_is_reached():
     tracer = RequestTracer([Path(__file__).parent], max_events=1)
 
@@ -417,6 +416,11 @@ def test_request_tracer_stops_when_event_cap_is_reached():
         current_buffer.reset(token)
 
     assert len(buffer.events) == 1
+    assert buffer.events[0]["type"] == "call"
+
+    with pytest.raises(IndexError, match="list index out of range"):
+        assert buffer.events[1] is None
+
     assert buffer.truncated is True
 
 
@@ -434,7 +438,12 @@ def test_trace_roots_exclude_virtual_environment():
 
     tracer = RequestTracer(trace_roots=(".",))
 
-    assert not tracer._in_scope(site.getsitepackages()[0] + "/fastapi" + "/routing.py")
+    assert not tracer._in_scope(
+        site.getsitepackages()[0] + "/fastapi" + "/routing.py"
+    )  # site.getsitepackages()[0] = /home/user/request_tracer/.venv/lib/python3.14/site-packages
+    assert not tracer._in_scope(
+        site.getusersitepackages() + "/fastapi" + "/routing.py"
+    )  # site.getusersitepackages() = /home/user/.local/lib/python3.14/site-packages
 
 
 def test_traceveil_package_is_excluded_from_tracing():
