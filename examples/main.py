@@ -28,7 +28,7 @@ bypass_paths = configure_traceveil(
         app.openapi_url: {"*"},
         app.redoc_url: {"*"},
         app.swagger_ui_oauth2_redirect_url: {"*"},
-        "/checkout": {"GET"},
+        # "/checkout": {"GET"},
     },
     trace_roots=(os.path.dirname(__file__),),
 )
@@ -56,6 +56,21 @@ async def load_user(user_id):
     # simulate an async DB call
     await asyncio.sleep(0.01)
     return USERS.get(user_id)
+
+
+@app.get("/branch")
+def branch(value: int):
+    if value > 10:
+        result = "large"
+    elif value > 5:
+        result = "medium"
+    else:
+        result = "small"
+
+    if result == "large":
+        result += "-nested"
+
+    return {"result": result}
 
 
 @app.get("/checkout")

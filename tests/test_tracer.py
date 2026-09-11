@@ -25,10 +25,220 @@ from traceveil.tracer import (
 GLOBAL_SETTING = "visible"
 GLOBAL_TOKEN = "hidden"
 
+_TRACE_ROOTS = (str(Path(__file__).parent),)
+
 
 class BrokenRepr:
     def __repr__(self):
         raise ValueError("boom")
+
+
+def test_request_tracer_initializes_state():
+    tracer = RequestTracer(
+        trace_roots=("/app",),
+        capture_lines=False,
+        capture_branches=False,
+        diff_locals=False,
+        max_events=100,
+        tool_id=4,
+    )
+
+    assert tracer.trace_roots == (Path("/app").resolve(),)
+    assert tracer.capture_lines is False
+    assert tracer.capture_branches is False
+    assert tracer.diff_locals is False
+    assert tracer.max_events == 100
+
+    assert tracer._tool_id == 4
+    assert tracer._tool_name == "traceveil"
+
+    assert isinstance(tracer._file_index, _FileIndex)
+    assert tracer._pending_branch == {}
+    assert tracer._last_snapshot == {}
+    assert tracer._scope_cache == {}
+    assert tracer._configured_code_ids == set()
+
+    assert tracer._enable_count == 0
+
+
+def test_request_tracer_initializes_default_options():
+    tracer = RequestTracer(trace_roots=_TRACE_ROOTS)
+
+    assert tracer.capture_lines is True
+    assert tracer.capture_branches is True
+    assert tracer.diff_locals is True
+    assert tracer.max_events == 5000
+    assert tracer._tool_id == 3
+
+
+def test_request_tracer_enable_disable_is_reference_counted(monkeypatch):
+    tracer = RequestTracer(trace_roots=_TRACE_ROOTS)
+
+    install_calls = 0
+    uninstall_calls = 0
+
+    def install():
+        nonlocal install_calls
+        install_calls += 1
+
+    def uninstall():
+        nonlocal uninstall_calls
+        uninstall_calls += 1
+
+    monkeypatch.setattr(tracer, "_install_monitoring", install)
+    monkeypatch.setattr(tracer, "_uninstall_monitoring", uninstall)
+
+    tracer.enable()
+    tracer.enable()
+
+    assert tracer._enable_count == 2
+    assert install_calls == 1
+    assert uninstall_calls == 0
+
+    tracer.disable()
+
+    assert tracer._enable_count == 1
+    assert install_calls == 1
+    assert uninstall_calls == 0
+
+    tracer.disable()
+
+    assert tracer._enable_count == 0
+    assert install_calls == 1
+    assert uninstall_calls == 1
+
+
+def test_request_tracer_disable_does_not_underflow():
+    tracer = RequestTracer(trace_roots=_TRACE_ROOTS)
+
+    tracer.disable()
+    tracer.disable()
+
+    assert tracer._enable_count == 0
+
+
+def test_request_tracer_disables_out_of_scope_code_without_configuring_events(
+    tmp_path: Path,
+):
+    tracer = RequestTracer(trace_roots=_TRACE_ROOTS)
+
+    source_path = tmp_path / "branches.py"
+    source_path.write_text("def external_function():\n    return 42\n")
+
+    code = compile(source_path.read_text(), str(source_path), "exec")
+    namespace = {}
+    exec(code, namespace)  # noqa: S102
+
+    code_obj = namespace["external_function"].__code__
+
+    assert not tracer._in_scope(code_obj.co_filename)
+
+    result = tracer._on_py_start(code_obj, 0)
+
+    assert result is sys.monitoring.DISABLE
+    assert id(code_obj) not in tracer._configured_code_ids
+
+
+def test_request_tracer_records_complex_branching(tmp_path: Path):
+
+    tracer = RequestTracer(trace_roots=_TRACE_ROOTS)
+
+    def complex_branch(value: int) -> str:
+        if value > 10:
+            result = "large"
+        elif value > 5:
+            result = "medium"
+        else:
+            result = "small"
+
+        if result == "large":
+            result += "-nested"
+
+        return result
+
+    def trace_call(value: int) -> list[dict]:
+        buffer = RequestBuffer(request_id=f"req-{value}")
+        token = current_buffer.set(buffer)
+
+        try:
+            tracer.enable()
+            result = complex_branch(value)
+        finally:
+            tracer.disable()
+            current_buffer.reset(token)
+
+        assert result in {"large-nested", "medium", "small"}
+
+        return [
+            event
+            for event in buffer.events
+            if event["type"] == "branch" and event["func"] == "complex_branch"
+        ]
+
+    large = trace_call(20)
+    large_results = [
+        (
+            event["data"]["condition"],
+            event["data"]["result"],
+        )
+        for event in large
+    ]
+    assert large_results == [
+        (
+            "if value > 10:",
+            "true",
+        ),
+        (
+            'if result == "large":',
+            "true",
+        ),
+    ]
+
+    medium = trace_call(8)
+    medium_results = [
+        (
+            event["data"]["condition"],
+            event["data"]["result"],
+        )
+        for event in medium
+    ]
+    assert medium_results == [
+        (
+            "if value > 10:",
+            "false_to_elif",
+        ),
+        (
+            "elif value > 5:",
+            "true",
+        ),
+        (
+            'if result == "large":',
+            "false",
+        ),
+    ]
+
+    small = trace_call(2)
+    small_results = [
+        (
+            event["data"]["condition"],
+            event["data"]["result"],
+        )
+        for event in small
+    ]
+    assert small_results == [
+        (
+            "if value > 10:",
+            "false_to_elif",
+        ),
+        (
+            "elif value > 5:",
+            "false_to_else",
+        ),
+        (
+            'if result == "large":',
+            "false",
+        ),
+    ]
 
 
 def test_safe_repr_redacts_handles_errors_and_truncates():
@@ -37,19 +247,18 @@ def test_safe_repr_redacts_handles_errors_and_truncates():
     assert _safe_repr("abcdef", max_len=5) == "'abcd...(truncated)"
 
 
-def helper_for_capture_locals():
-    username = "ada"
-    password = "hidden"
-    __dunder = "skip me"
-    print(username, password, __dunder)
-
-    frame = sys._getframe()
-    return _capture_locals(frame)
-
-
 def test_capture_locals_redacts_sensitive_names_and_skips_dunders():
 
-    captured = helper_for_capture_locals()
+    def capture_locals():
+        username = "ada"
+        password = "hidden"
+        __dunder = "skip me"
+        print(username, password, __dunder)
+
+        frame = sys._getframe()
+        return _capture_locals(frame)
+
+    captured = capture_locals()
 
     assert captured["username"] == "'ada'"
     assert captured["password"] == _REDACTED
@@ -146,12 +355,14 @@ def test_file_index_finds_branches_and_caches_result(tmp_path: Path):
 
     # branches[lineno]
     assert first.branches[3] == {
-        "true": (4, 4),
-        "false": (6, 7),
+        "if": (4, 4),
+        "else": (6, 7),
+        "elif": None,
     }
     assert first.branches[9] == {
-        "true": (10, 10),
-        "false": None,
+        "if": (10, 10),
+        "else": None,
+        "elif": (11, 12),
     }
 
 
@@ -239,7 +450,7 @@ def test_in_range_handles_present_and_missing_ranges():
 
 
 def test_request_tracer_records_calls_lines_branches_returns_and_redacts_args():
-    tracer = RequestTracer([Path(__file__).parent], max_events=100)
+    tracer = RequestTracer(trace_roots=_TRACE_ROOTS, max_events=100)
 
     buffer = RequestBuffer("req-1")
     token = current_buffer.set(buffer)
@@ -297,7 +508,7 @@ def test_request_tracer_records_calls_lines_branches_returns_and_redacts_args():
 
 
 def test_request_tracer_redacts_sensitive_return_values():
-    tracer = RequestTracer([Path(__file__).parent], max_events=100)
+    tracer = RequestTracer(trace_roots=_TRACE_ROOTS, max_events=100)
 
     buffer = RequestBuffer("req-2")
     token = current_buffer.set(buffer)
@@ -335,7 +546,7 @@ def helper_that_raises():
 
 
 def test_request_tracer_records_exception_events_and_clears_trace():
-    tracer = RequestTracer([Path(__file__).parent], max_events=100)
+    tracer = RequestTracer(trace_roots=_TRACE_ROOTS, max_events=100)
 
     buffer = RequestBuffer("req-1")
     token = current_buffer.set(buffer)
@@ -402,7 +613,7 @@ def helper_with_many_lines():
 
 
 def test_request_tracer_stops_when_event_cap_is_reached():
-    tracer = RequestTracer([Path(__file__).parent], max_events=1)
+    tracer = RequestTracer(trace_roots=_TRACE_ROOTS, max_events=1)
 
     buffer = RequestBuffer("req-1")
     token = current_buffer.set(buffer)

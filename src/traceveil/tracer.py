@@ -304,35 +304,45 @@ class _FileIndex:
         tree: ast.AST,
         result: _FileIndexData,
     ) -> None:
-        """Build source ranges for ``if``/``elif``/``else`` branches.
-
-        The tracer uses these ranges to determine which branch execution
-        entered without re-evaluating the original condition.
-        """
+        """Build source ranges for ``if``/``elif``/``else`` branches."""
         for node in ast.walk(tree):
             if not isinstance(node, ast.If) or not node.body:
                 continue
 
-            true_range = (
+            if_range = (
                 node.body[0].lineno,
                 max(_end_line(statement) for statement in node.body),
             )
 
-            false_range = None
+            elif_range = None
+            else_range = None
 
-            # A chained elif is represented as an If inside orelse,
-            # so don't treat it as the parent's else.
-            if node.orelse and not (
-                len(node.orelse) == 1 and isinstance(node.orelse[0], ast.If)
-            ):
-                false_range = (
-                    node.orelse[0].lineno,
-                    max(_end_line(statement) for statement in node.orelse),
-                )
+            if node.orelse:
+                # A chained elif is represented as an If inside orelse.
+                if len(node.orelse) == 1 and isinstance(node.orelse[0], ast.If):
+                    elif_node = node.orelse[0]
+
+                    elif_range = (
+                        elif_node.lineno,
+                        max(_end_line(statement) for statement in elif_node.body),
+                    )
+
+                    # The nested elif may itself contain another elif/else.
+                    if elif_node.orelse:
+                        else_range = (
+                            elif_node.orelse[0].lineno,
+                            max(_end_line(statement) for statement in elif_node.orelse),
+                        )
+                else:
+                    else_range = (
+                        node.orelse[0].lineno,
+                        max(_end_line(statement) for statement in node.orelse),
+                    )
 
             result.branches[node.lineno] = {
-                "true": true_range,
-                "false": false_range,
+                "if": if_range,
+                "elif": elif_range,
+                "else": else_range,
             }
 
     # @staticmethod
@@ -646,10 +656,7 @@ class RequestTracer:
         return buf
 
     def _resolve_pending_branch(self, frame, buf, ts_ms):
-        """
-        Resolve the previous if/elif test by looking at
-        where execution actually landed.
-        """
+        """Resolve the previous conditional branch from the landing line."""
         frame_id = id(frame)
         test_lineno = self._pending_branch.pop(frame_id, None)
 
@@ -657,7 +664,6 @@ class RequestTracer:
             return
 
         file_index = self._file_index.for_file(frame.f_code.co_filename)
-
         info = file_index.branches.get(test_lineno)
 
         if info is None:
@@ -665,10 +671,13 @@ class RequestTracer:
 
         current_line = frame.f_lineno
 
-        if _in_range(current_line, info["true"]):
+        if _in_range(current_line, info["if"]):
             result = "true"
 
-        elif _in_range(current_line, info["false"]):
+        elif _in_range(current_line, info["elif"]):
+            result = "false_to_elif"
+
+        elif _in_range(current_line, info["else"]):
             result = "false_to_else"
 
         else:
