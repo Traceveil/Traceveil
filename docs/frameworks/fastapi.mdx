@@ -1,6 +1,11 @@
+---
+title: FastAPI
+description: Configure Traceveil to trace synchronous and asynchronous FastAPI requests with optional dashboard, API, authentication, and trace ID response headers.
+---
+
 import TraceStore from "/shared/trace-store.mdx";
 
-Traceveil currently supports tracing **asynchronous FastAPI endpoints**.
+Traceveil supports tracing **both synchronous and asynchronous FastAPI endpoints**.
 
 This guide covers installing Traceveil, configuring encrypted trace storage, integrating Traceveil with FastAPI, and bypassing Traceveil's own routes from application middleware.
 
@@ -33,6 +38,7 @@ Install the FastAPI integration using your preferred Python package manager.
     ```bash poetry
     poetry add --group dev "traceveil[fastapi]"
     ```
+
 </CodeGroup>
 
 <TraceStore/>
@@ -64,7 +70,7 @@ bypass_traceveil = configure_traceveil(
 ```
 
 <Note>
-    The Traceveil dashboard and API are **not mounted by default**. Set `mount=True` to expose `/traceveil` and `/traceveil/api`.
+    Traceveil traces both `async def` and regular `def` FastAPI endpoints. The dashboard and API are **not mounted by default**. Set `mount=True` to expose `/traceveil` and `/traceveil/api`.
 </Note>
 
 ### `configure_traceveil` parameters
@@ -113,6 +119,7 @@ bypass_traceveil = configure_traceveil(
     </Accordion>
 
 </ParamField>
+
 <ParamField path="ignore_paths" type="dict[str, set[str]]" default="None">
     Request paths and HTTP methods that should be excluded from tracing.
 
@@ -121,7 +128,7 @@ bypass_traceveil = configure_traceveil(
     <Accordion title="Examples" icon="route">
         FastAPI applications commonly exclude automatically generated documentation routes:
 
-        ```python
+        ```python main.py
         ignore_paths={
             # Ignore all methods for these paths
             app.docs_url: {"*"},
@@ -140,7 +147,7 @@ bypass_traceveil = configure_traceveil(
     <Info>
         Traceveil automatically excludes its own routes from tracing, including:
 
-        ```text
+        ```http
         /traceveil
         /traceveil/api
         /traceveil/api/<request_id>
@@ -180,7 +187,7 @@ bypass_traceveil = configure_traceveil(
 
     For example:
 
-    ```python
+    ```python main.py
     from fastapi import Depends
 
     configure_traceveil(
@@ -202,7 +209,7 @@ bypass_traceveil = configure_traceveil(
 
     When enabled, Traceveil exposes:
 
-    ```text
+    ```http
     /traceveil
     /traceveil/api
     ```
@@ -218,7 +225,7 @@ bypass_traceveil = configure_traceveil(
 <ParamField path="enabled" type="boolean" default="true">
     Controls whether Traceveil is enabled for the FastAPI application.
 
-    When enabled, Traceveil installs its request tracing middleware. The Traceveil dashboard and API are mounted separately using the `mount` option.
+    When enabled, Traceveil installs its request tracing middleware and traces both synchronous and asynchronous FastAPI requests. The Traceveil dashboard and API are mounted separately using the `mount` option.
 
     When disabled, Traceveil does not install the tracing middleware or register any Traceveil routes.
 
@@ -233,7 +240,7 @@ bypass_traceveil = configure_traceveil(
 
     When enabled, clients can use the trace ID from the response header to locate the corresponding request trace.
 
-    ```text
+    ```http
     x-trace-id: 01J...
     ```
 
@@ -283,15 +290,15 @@ Start your FastAPI application with:
 uv run fastapi dev --reload
 ```
 
-Send a request to one of your application endpoints.
+Send a request to one of your application endpoints, whether it is defined with `async def` or regular `def`.
 
-When a request is traced, Traceveil adds an `x-trace-id` response header containing the ID of the captured trace.
+When a request is traced, Traceveil adds an `x-trace-id` response header containing the ID of the captured trace when `add_trace_id_header=True`.
 
 ## Open the Traceveil dashboard
 
 The Traceveil dashboard is available at:
 
-```powershell
+```http
 http://127.0.0.1:8000/traceveil
 ```
 
@@ -299,11 +306,11 @@ The dashboard allows you to browse captured requests and inspect their execution
 
 Traceveil's API is available under:
 
-```powershell
+```http
 /traceveil/api
 ```
 
-The dashboard and API are automatically registered by `configure_traceveil()`.
+These routes are only available when `mount=True` is passed to `configure_traceveil()`.
 
 ## Bypass Traceveil from application middleware
 
@@ -347,7 +354,6 @@ class RateLimitMiddleware:
             print(f"[RateLimit] Bypassing this middleware for path: {path}")
             await self.app(scope, receive, send)
             return
-        ...
 ```
 
 Register the middleware with the Traceveil bypass function:
@@ -360,13 +366,15 @@ app.add_middleware(
     skip_paths=[bypass_traceveil],
 )
 ```
+
 Traceveil routes such as:
 
-```powershell
+```http
 /traceveil
 /traceveil/api
-/traceveil/api/{request_id}
+/traceveil/api/<request_id>
 ```
+
 will bypass the rate-limiting middleware.
 
 This keeps Traceveil's dashboard and API from being affected by application-level rate limiting or similar middleware.
@@ -374,4 +382,3 @@ This keeps Traceveil's dashboard and API from being affected by application-leve
 <Warning>
     Middleware bypassing only prevents your application middleware from processing Traceveil routes.
 </Warning>
-
