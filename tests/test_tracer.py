@@ -26,6 +26,7 @@ GLOBAL_SETTING = "visible"
 GLOBAL_TOKEN = "hidden"
 
 _TRACE_ROOTS = (str(Path(__file__).parent),)
+MAX_SIZE = 100
 
 
 class BrokenRepr:
@@ -38,6 +39,7 @@ def test_request_tracer_initializes_state():
         trace_roots=("/app",),
         capture_lines=False,
         capture_branches=False,
+        capture_globals=True,
         diff_locals=False,
         max_events=100,
         tool_id=4,
@@ -46,6 +48,7 @@ def test_request_tracer_initializes_state():
     assert tracer.trace_roots == (Path("/app").resolve(),)
     assert tracer.capture_lines is False
     assert tracer.capture_branches is False
+    assert tracer.capture_globals is True
     assert tracer.diff_locals is False
     assert tracer.max_events == 100
 
@@ -66,9 +69,70 @@ def test_request_tracer_initializes_default_options():
 
     assert tracer.capture_lines is True
     assert tracer.capture_branches is True
+    assert tracer.capture_globals is False
     assert tracer.diff_locals is True
     assert tracer.max_events == 5000
     assert tracer._tool_id == 3
+
+
+def test_request_tracer_does_not_capture_globals_by_default():
+    tracer = RequestTracer(trace_roots=_TRACE_ROOTS)
+
+    assert tracer.capture_globals is False
+
+    def traced_function():
+        return MAX_SIZE
+
+    buffer = RequestBuffer(request_id="req-1")
+    token = current_buffer.set(buffer)
+
+    try:
+        tracer.enable()
+        assert traced_function() == MAX_SIZE
+    finally:
+        tracer.disable()
+        current_buffer.reset(token)
+
+    line_events = [
+        event
+        for event in buffer.events
+        if event["type"] == "line" and event["func"] == "traced_function"
+    ]
+
+    assert line_events
+    assert all(event["data"]["globals"] == {} for event in line_events)
+
+
+def test_request_tracer_captures_globals_when_enabled():
+    tracer = RequestTracer(
+        trace_roots=_TRACE_ROOTS,
+        capture_globals=True,
+    )
+
+    def traced_function():
+        return MAX_SIZE
+
+    buffer = RequestBuffer(request_id="req-1")
+    token = current_buffer.set(buffer)
+
+    try:
+        tracer.enable()
+        assert traced_function() == MAX_SIZE
+    finally:
+        tracer.disable()
+        current_buffer.reset(token)
+
+    line_events = [
+        event
+        for event in buffer.events
+        if event["type"] == "line" and event["func"] == "traced_function"
+    ]
+
+    assert line_events
+    assert any(
+        event["data"]["globals"].get("MAX_SIZE") == repr(MAX_SIZE)
+        for event in line_events
+    )
 
 
 def test_request_tracer_enable_disable_is_reference_counted(monkeypatch):

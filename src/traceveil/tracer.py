@@ -450,6 +450,7 @@ class RequestTracer:
         trace_roots: Sequence[str],
         capture_lines: bool = True,
         capture_branches: bool = True,
+        capture_globals=False,
         diff_locals: bool = True,
         max_events: int = 5000,
         tool_id: int = 3,
@@ -462,6 +463,8 @@ class RequestTracer:
             capture_lines: Whether to record source-line execution events.
             capture_branches: Whether to record ``if``/``elif``/``else``
                 branch outcomes.
+            capture_globals: Whether to capture global variables used by the
+                traced function.
             diff_locals: Whether to record only local/global values that
                 changed since the previous traced line.
             max_events: Maximum number of events stored for a request before
@@ -483,6 +486,7 @@ class RequestTracer:
         self.trace_roots = tuple(Path(path).resolve() for path in trace_roots)
         self.capture_lines = capture_lines
         self.capture_branches = capture_branches
+        self.capture_globals = capture_globals
         self.diff_locals = diff_locals
         self.max_events = max_events
 
@@ -712,7 +716,11 @@ class RequestTracer:
         )
 
         locals_raw = _capture_locals(frame)
-        globals_raw = _capture_globals(frame, extra_names=declared)
+        globals_raw = (
+            _capture_globals(frame, extra_names=declared)
+            if self.capture_globals
+            else {}
+        )
 
         if not self.diff_locals:
             return {

@@ -26,6 +26,7 @@ class Traceveil:
         ignore_paths: IgnorePaths | None = None,
         enabled: bool = True,
         capture_lines: bool = True,
+        capture_globals: bool = False,
         sample: Callable[[dict], bool] = lambda scope: True,
         max_events: int = 5000,
         dependencies: Sequence[Callable[..., Any]] | None = None,
@@ -50,6 +51,7 @@ class Traceveil:
         self.tracer = RequestTracer(
             trace_roots,
             capture_lines=capture_lines,
+            capture_globals=capture_globals,
             max_events=max_events,
         )
 
@@ -180,6 +182,7 @@ def configure_traceveil(
     ignore_paths: IgnorePaths | None = None,
     sample: Callable[[dict], bool] = lambda scope: True,
     capture_lines: bool = True,
+    capture_globals: bool = False,
     max_events: int = 5000,
     dependencies: Sequence[Callable[..., Any]] | None = None,
     mount: bool = False,
@@ -194,6 +197,7 @@ def configure_traceveil(
         trace_roots: Filesystem roots containing application code to trace.
         ignore_paths: Additional paths that should not be traced.
         capture_lines: Whether to capture line-level execution events.
+        capture_globals: Whether to capture global variables used by the traced function.
         sample: Callback used to determine whether a request should be traced.
         max_events: Maximum number of events recorded per request.
         dependencies: FastAPI dependencies applied to the Traceveil dashboard
@@ -214,6 +218,7 @@ def configure_traceveil(
         ignore_paths=ignore_paths,
         trace_roots=trace_roots,
         capture_lines=capture_lines,
+        capture_globals=capture_globals,
         sample=sample,
         enabled=enabled,
         max_events=max_events,
