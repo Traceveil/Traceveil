@@ -20,6 +20,8 @@ sensitive data:
 from __future__ import annotations
 
 import dataclasses
+import re
+from collections.abc import Mapping
 
 from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 from pydantic import BaseModel
@@ -115,6 +117,7 @@ _SENSITIVE_NAME_PARTS = (
     "passwd",
     "secret",
     "token",
+    "cookie",
     "api_key",
     "apikey",
     "authorization",
@@ -127,8 +130,26 @@ _SENSITIVE_NAME_PARTS = (
     "cvv",
 )
 
-
 _REDACTED = "***REDACTED***"
+
+_BEARER_RE = re.compile(r"(?i)(\bBearer\s+)[^\s,;]+")
+_JWT_RE = re.compile(r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b")
+_AWS_ACCESS_KEY_RE = re.compile(r"\bAKIA[0-9A-Z]{16}\b")
+_OPENAI_KEY_RE = re.compile(r"\bsk-[A-Za-z0-9_-]{16,}\b")
+_URL_CREDENTIALS_RE = re.compile(r"(?i)(://[^:/\s]+:)[^@/\s]+(@)")
+
+
+def _redact_value_shape(value_repr: any) -> any:
+    """Redact known secret patterns from a string representation."""
+    if not isinstance(value_repr, str):
+        return value_repr
+
+    value_repr = _BEARER_RE.sub(r"\1" + _REDACTED, value_repr)
+    value_repr = _JWT_RE.sub(_REDACTED, value_repr)
+    value_repr = _AWS_ACCESS_KEY_RE.sub(_REDACTED, value_repr)
+    value_repr = _OPENAI_KEY_RE.sub(_REDACTED, value_repr)
+    value_repr = _URL_CREDENTIALS_RE.sub(r"\1" + _REDACTED + r"\2", value_repr)
+    return value_repr
 
 
 def is_sensitive_name(name: str) -> bool:
@@ -138,11 +159,15 @@ def is_sensitive_name(name: str) -> bool:
     return any(part in lowered for part in _SENSITIVE_NAME_PARTS)
 
 
-def redact_repr(name: str, value_repr: str) -> str:
-    return _REDACTED if is_sensitive_name(name) else value_repr
+def redact_repr(name: str, value_repr: any) -> any:
+    """Redact a value based on its name and detected secret patterns."""
+    if is_sensitive_name(name):
+        return _REDACTED
+
+    return _redact_value_shape(value_repr)
 
 
-def _redact_value(value: any, _seen: frozenset = frozenset()):
+def _redact_value(value: any, _seen: frozenset = frozenset()) -> any:
     """Recursively redact sensitive data out of an arbitrary Python value.
 
     `_seen` tracks the `id()` of every container/model currently being
@@ -188,7 +213,7 @@ def _redact_value(value: any, _seen: frozenset = frozenset()):
             for field in dataclasses.fields(value)
         }
 
-    if isinstance(value, dict):
+    if isinstance(value, Mapping):
         return {
             key: (
                 _REDACTED if is_sensitive_name(str(key)) else _redact_value(item, _seen)
@@ -208,15 +233,4 @@ def _redact_value(value: any, _seen: frozenset = frozenset()):
     if isinstance(value, frozenset):
         return frozenset(_redact_value(item) for item in value)
 
-    return value
-
-    # if isinstance(value, BaseModel):
-    #     try:
-    #         dumped = value.model_dump()
-    #     except Exception:
-    #         # Pydantic's own serializer detects circular references and
-    #         # raises before our _seen guard ever sees it -- there's no
-    #         # partial result to salvage, so fall back to a marker rather
-    #         # than letting this escape uncaught.
-    #         return "<unrepr-able: BaseModel serialization failed>"
-    #     return _redact_value(dumped, _seen)
+    return _redact_value_shape(value)

@@ -9,8 +9,10 @@ from pydantic import BaseModel
 from traceveil import crypto
 from traceveil.crypto import (
     _REDACTED,
+    _SENSITIVE_NAME_PARTS,
     EncryptedText,
     _redact_value,
+    _redact_value_shape,
     configure_encryption,
     is_sensitive_name,
     redact_repr,
@@ -83,7 +85,6 @@ def test_configure_encryption_supports_key_rotation_with_multiple_keys():
     old_token = encrypted.process_bind_param("from old key", None)
 
     configure_encryption(f"{KEY_ONE},{KEY_TWO}")
-
     assert encrypted.process_result_value(old_token, None) == "from old key"
 
     new_token = encrypted.process_bind_param("from new key", None)
@@ -92,7 +93,29 @@ def test_configure_encryption_supports_key_rotation_with_multiple_keys():
     assert encrypted.process_result_value(new_token, None) == "from new key"
 
 
+def test_sensitive_names():
+
+    assert _SENSITIVE_NAME_PARTS == (
+        "password",
+        "passwd",
+        "secret",
+        "token",
+        "cookie",
+        "api_key",
+        "apikey",
+        "authorization",
+        "auth",
+        "credential",
+        "private_key",
+        "ssn",
+        "credit_card",
+        "card_number",
+        "cvv",
+    )
+
+
 def test_sensitive_name_detection_and_repr_redaction():
+
     assert is_sensitive_name("api_token")
     assert is_sensitive_name("Authorization")
     assert not is_sensitive_name("display_name")
@@ -101,11 +124,60 @@ def test_sensitive_name_detection_and_repr_redaction():
     assert redact_repr("display_name", "'Ada'") == "'Ada'"
 
 
+def test_redact_value_shape_only_takes_str():
+
+    assert _redact_value_shape(10) == 10
+
+
+def test_redact_repr_redacts_bearer_token():
+    assert redact_repr("value", "Bearer abc123") == f"Bearer {_REDACTED}"
+
+
+def test_redact_repr_redacts_jwt():
+    value = "eyJhbGciOiJIUzI1NiJ9.payload.signature"
+
+    assert redact_repr("value", value) == _REDACTED
+
+
+def test_redact_repr_redacts_aws_access_key():
+    value = "AKIAIOSFODNN7EXAMPLE"
+
+    assert redact_repr("value", value) == _REDACTED
+
+
+def test_redact_repr_redacts_openai_style_key():
+    value = "sk-abcdefghijklmnopqrstuvwxyz"
+
+    assert redact_repr("value", value) == _REDACTED
+
+
+def test_redact_repr_redacts_url_credentials():
+    value = "postgresql://user:secret@example.com/db"
+
+    assert redact_repr("value", value) == (
+        f"postgresql://user:{_REDACTED}@example.com/db"
+    )
+
+
 def test_redact_value_recurses_through_supported_containers():
     value = {
         "username": "ada",
         "password": "hidden",
-        "nested": [{"api_key": "abc"}, ("visible", {"secret_note": "nope"})],
+        "nested": [
+            {
+                "api_key": "abc",
+                "access_token": "Bearer secret-token",
+                "value": "Bearer secret-token",
+                "others": "eyJhbGciOiJIUzI1NiJ9.payload.signature",
+            },
+            (
+                "visible",
+                {
+                    "secret_note": "nope",
+                    "url": "https://user:password@example.com",
+                },
+            ),
+        ],
         "set_value": {"ok", "public"},
         "frozenset_value": frozenset({"ok", "public"}),
     }
@@ -114,18 +186,26 @@ def test_redact_value_recurses_through_supported_containers():
 
     assert redacted["username"] == "ada"
     assert redacted["password"] == _REDACTED
+
     assert redacted["nested"][0]["api_key"] == _REDACTED
+    assert redacted["nested"][0]["access_token"] == _REDACTED
+    assert redacted["nested"][0]["value"] == "Bearer " + _REDACTED
+    assert redacted["nested"][0]["others"] == _REDACTED
+
+    assert redacted["nested"][1][0] == "visible"
     assert redacted["nested"][1][1]["secret_note"] == _REDACTED
+    assert redacted["nested"][1][1]["url"] == (
+        "https://user:" + _REDACTED + "@example.com"
+    )
+
     assert redacted["set_value"] == {"ok", "public"}
     assert redacted["frozenset_value"] == frozenset({"ok", "public"})
 
 
 def test_redact_value_supports_exceptions():
 
-    class ABC(Exception): ...
-
     redacted = _redact_value(
-        ABC({
+        Exception({
             "info": {"name": "admin", "password": "admin123"},
             "api_key": "ajk_123",
         })
