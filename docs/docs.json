@@ -7,7 +7,7 @@
     "light": "#ffffff",
     "dark": "#000000"
   },
-  "favicon": "/images/favicon.svg",
+  "favicon": "/images/favicon.png",
   "navigation": {
     "tabs": [
       {
@@ -48,8 +48,8 @@
     ]
   },
   "logo": {
-    "light": "/logo/light.svg",
-    "dark": "/logo/dark.svg"
+    "light": "/logo/light.png",
+    "dark": "/logo/light.png"
   },
   "navbar": {
     "links": [
@@ -94,7 +94,7 @@
     }
   },
   "appearance": {
-    "default": "dark"
+    "default": "light"
   },
   "description": "Open-source request tracing tool for Python web applications.",
   "background": {
