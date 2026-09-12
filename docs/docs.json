@@ -94,7 +94,7 @@
     }
   },
   "appearance": {
-    "default": "dark"
+    "default": "light"
   },
   "description": "Open-source request tracing tool for Python web applications.",
   "background": {

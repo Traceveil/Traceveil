@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/logo/light.png" alt="Traceveil" width="320">
+<img src="docs/logo/light.png" alt="Traceveil" width="250">
 
 ### Per-request execution tracing for Python web applications
 
