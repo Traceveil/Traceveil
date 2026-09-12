@@ -5,6 +5,7 @@ import dataclasses
 import pytest
 from cryptography.fernet import Fernet
 from pydantic import BaseModel
+from starlette.datastructures import Headers
 
 from traceveil import crypto
 from traceveil.crypto import (
@@ -314,3 +315,21 @@ def test_redact_value_handles_circular_list_reference():
         "ada",
         "<circular reference>",
     ]
+
+
+def test_redact_value_recurses_through_headers():
+    headers = Headers(
+        raw=[
+            (b"host", b"example.com"),
+            (b"authorization", b"Bearer secret-token"),
+            (b"cookie", b"session=secret-session"),
+            (b"user-agent", b"test-client"),
+        ]
+    )
+
+    redacted = _redact_value(headers)
+
+    assert redacted["host"] == "example.com"
+    assert redacted["authorization"] == _REDACTED
+    assert redacted["cookie"] == _REDACTED
+    assert redacted["user-agent"] == "test-client"

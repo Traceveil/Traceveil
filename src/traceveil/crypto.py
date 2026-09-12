@@ -1,22 +1,3 @@
-"""
-crypto.py -- transparent at-rest encryption for trace data.
-
-Threat model this covers: someone gets the database file (backup leak,
-stolen disk, misconfigured bucket) without the encryption key. It does NOT
-protect data served through the API -- decryption happens automatically on
-read, so anyone who can call /api/traces/* still sees plaintext. If those
-routes aren't authenticated, that's the bigger hole and this doesn't touch it.
-
-Usage:
-    export TRACE_ENCRYPTION_KEY=$(python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())")
-
-Then in models.py, swap Text -> EncryptedText on any column that might hold
-sensitive data:
-    data = Column(EncryptedText)          # Event.data
-    query_string = Column(EncryptedText)  # Request.query_string
-    exception = Column(EncryptedText)     # Request.exception
-"""
-
 from __future__ import annotations
 
 import dataclasses
@@ -175,13 +156,6 @@ def _redact_value(value: any, _seen: frozenset = frozenset()) -> any:
     (an object graph with a back-reference, a dict containing itself)
     hits a bounded "<circular reference>" marker instead of recursing
     until RecursionError.
-
-    Sets and frozensets are represented as lists rather than reconstructed
-    as sets: redaction can turn a hashable element (e.g. a frozen
-    BaseModel) into an unhashable one (a dict), which would make
-    rebuilding a real set/frozenset raise TypeError. This function is
-    feeding a debug trace, not reconstructing a live object, so trading
-    "was a set" fidelity for "never crashes" is the right call here.
     """
     if isinstance(value, (dict, list, tuple, set, frozenset, BaseModel)) or (
         dataclasses.is_dataclass(value) and not isinstance(value, type)

@@ -40,7 +40,7 @@ def _get_excluded_roots() -> set[Path]:
     return roots
 
 
-def _safe_repr(value, max_len: int = 200) -> str:
+def _safe_repr(value, max_len: int = 500) -> str:
     """Safely convert a value to a bounded, redacted representation.
 
     Values are passed through the redaction layer before ``repr()`` is
