@@ -121,7 +121,9 @@ _URL_CREDENTIALS_RE = re.compile(r"(?i)(://[^:/\s]+:)[^@/\s]+(@)")
 
 
 def _redact_value_shape(value_repr: any) -> any:
-    """Redact known secret patterns from a string representation."""
+    """Redact known secret patterns from a string representation.
+    Non string values will not be treated.
+    """
     if not isinstance(value_repr, str):
         return value_repr
 
@@ -140,8 +142,8 @@ def is_sensitive_name(name: str) -> bool:
     return any(part in lowered for part in _SENSITIVE_NAME_PARTS)
 
 
-def redact_repr(name: str, value_repr: any) -> any:
-    """Redact a value based on its name and detected secret patterns."""
+def redact_by_name_value(name: str, value_repr: any) -> any:
+    """Redact a value based on its name and value-shape detection."""
     if is_sensitive_name(name):
         return _REDACTED
 

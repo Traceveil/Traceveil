@@ -15,7 +15,7 @@ from traceveil.crypto import (
     _REDACTED,
     _redact_value,
     is_sensitive_name,
-    redact_repr,
+    redact_by_name_value,
 )
 
 _TRACEVEIL_ROOT = Path(__file__).resolve().parent
@@ -89,7 +89,7 @@ def _capture_locals(frame, max_vars: int = 25) -> dict:
         if name.startswith("__"):
             continue
 
-        out[name] = redact_repr(name, _safe_repr(value))
+        out[name] = redact_by_name_value(name, _safe_repr(value))
     return out
 
 
@@ -129,7 +129,7 @@ def _capture_globals(frame, extra_names: frozenset = frozenset()) -> dict:
         # Skip modules, functions, and classes.
         if isinstance(value, (types.ModuleType, types.FunctionType, type)):
             continue
-        captured[name] = redact_repr(name, _safe_repr(value))
+        captured[name] = redact_by_name_value(name, _safe_repr(value))
     return captured
 
 
@@ -774,7 +774,7 @@ class RequestTracer:
         buf.seq += 1
         arg_names = code.co_varnames[: code.co_argcount]
         args = {
-            name: redact_repr(name, _safe_repr(frame.f_locals[name]))
+            name: redact_by_name_value(name, _safe_repr(frame.f_locals[name]))
             for name in arg_names
             if name in frame.f_locals
         }

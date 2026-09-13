@@ -16,7 +16,7 @@ from traceveil.crypto import (
     _redact_value_shape,
     configure_encryption,
     is_sensitive_name,
-    redact_repr,
+    redact_by_name_value,
 )
 
 KEY_ONE = Fernet.generate_key().decode()
@@ -121,8 +121,8 @@ def test_sensitive_name_detection_and_repr_redaction():
     assert is_sensitive_name("Authorization")
     assert not is_sensitive_name("display_name")
 
-    assert redact_repr("password", "'secret'") == _REDACTED
-    assert redact_repr("display_name", "'Ada'") == "'Ada'"
+    assert redact_by_name_value("password", "'secret'") == _REDACTED
+    assert redact_by_name_value("display_name", "'Ada'") == "'Ada'"
 
 
 def test_redact_value_shape_only_takes_str():
@@ -131,31 +131,31 @@ def test_redact_value_shape_only_takes_str():
 
 
 def test_redact_repr_redacts_bearer_token():
-    assert redact_repr("value", "Bearer abc123") == f"Bearer {_REDACTED}"
+    assert redact_by_name_value("value", "Bearer abc123") == f"Bearer {_REDACTED}"
 
 
 def test_redact_repr_redacts_jwt():
     value = "eyJhbGciOiJIUzI1NiJ9.payload.signature"
 
-    assert redact_repr("value", value) == _REDACTED
+    assert redact_by_name_value("value", value) == _REDACTED
 
 
 def test_redact_repr_redacts_aws_access_key():
     value = "AKIAIOSFODNN7EXAMPLE"
 
-    assert redact_repr("value", value) == _REDACTED
+    assert redact_by_name_value("value", value) == _REDACTED
 
 
 def test_redact_repr_redacts_openai_style_key():
     value = "sk-abcdefghijklmnopqrstuvwxyz"
 
-    assert redact_repr("value", value) == _REDACTED
+    assert redact_by_name_value("value", value) == _REDACTED
 
 
 def test_redact_repr_redacts_url_credentials():
     value = "postgresql://user:secret@example.com/db"
 
-    assert redact_repr("value", value) == (
+    assert redact_by_name_value("value", value) == (
         f"postgresql://user:{_REDACTED}@example.com/db"
     )
 
