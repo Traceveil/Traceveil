@@ -169,6 +169,18 @@ bypass_traceveil = configure_traceveil(
 
 </ParamField>
 
+<ParamField path="capture_globals" type="boolean" default="false">
+    Controls whether Traceveil captures global variables referenced during request tracing.
+
+    When enabled, Traceveil records relevant global values alongside source-code line execution events. This can provide additional context for understanding how global configuration and state affected a request.
+
+    <Warning>
+        Global values may contain sensitive configuration or application state. For production environments, keep global capture disabled unless you specifically need it for debugging.
+    </Warning>
+
+</ParamField>
+
+
 <ParamField path="max_events" type="int" default="5000">
     The maximum number of execution events captured for a single request.
 

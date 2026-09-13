@@ -15,7 +15,7 @@ from traceveil.crypto import (
     _REDACTED,
     _redact_value,
     is_sensitive_name,
-    redact_repr,
+    redact_by_name_value,
 )
 
 _TRACEVEIL_ROOT = Path(__file__).resolve().parent
@@ -40,7 +40,7 @@ def _get_excluded_roots() -> set[Path]:
     return roots
 
 
-def _safe_repr(value, max_len: int = 200) -> str:
+def _safe_repr(value, max_len: int = 500) -> str:
     """Safely convert a value to a bounded, redacted representation.
 
     Values are passed through the redaction layer before ``repr()`` is
@@ -89,7 +89,7 @@ def _capture_locals(frame, max_vars: int = 25) -> dict:
         if name.startswith("__"):
             continue
 
-        out[name] = redact_repr(name, _safe_repr(value))
+        out[name] = redact_by_name_value(name, _safe_repr(value))
     return out
 
 
@@ -129,7 +129,7 @@ def _capture_globals(frame, extra_names: frozenset = frozenset()) -> dict:
         # Skip modules, functions, and classes.
         if isinstance(value, (types.ModuleType, types.FunctionType, type)):
             continue
-        captured[name] = redact_repr(name, _safe_repr(value))
+        captured[name] = redact_by_name_value(name, _safe_repr(value))
     return captured
 
 
@@ -450,6 +450,7 @@ class RequestTracer:
         trace_roots: Sequence[str],
         capture_lines: bool = True,
         capture_branches: bool = True,
+        capture_globals=False,
         diff_locals: bool = True,
         max_events: int = 5000,
         tool_id: int = 3,
@@ -462,6 +463,8 @@ class RequestTracer:
             capture_lines: Whether to record source-line execution events.
             capture_branches: Whether to record ``if``/``elif``/``else``
                 branch outcomes.
+            capture_globals: Whether to capture global variables used by the
+                traced function.
             diff_locals: Whether to record only local/global values that
                 changed since the previous traced line.
             max_events: Maximum number of events stored for a request before
@@ -483,6 +486,7 @@ class RequestTracer:
         self.trace_roots = tuple(Path(path).resolve() for path in trace_roots)
         self.capture_lines = capture_lines
         self.capture_branches = capture_branches
+        self.capture_globals = capture_globals
         self.diff_locals = diff_locals
         self.max_events = max_events
 
@@ -712,7 +716,11 @@ class RequestTracer:
         )
 
         locals_raw = _capture_locals(frame)
-        globals_raw = _capture_globals(frame, extra_names=declared)
+        globals_raw = (
+            _capture_globals(frame, extra_names=declared)
+            if self.capture_globals
+            else {}
+        )
 
         if not self.diff_locals:
             return {
@@ -766,7 +774,7 @@ class RequestTracer:
         buf.seq += 1
         arg_names = code.co_varnames[: code.co_argcount]
         args = {
-            name: redact_repr(name, _safe_repr(frame.f_locals[name]))
+            name: redact_by_name_value(name, _safe_repr(frame.f_locals[name]))
             for name in arg_names
             if name in frame.f_locals
         }
