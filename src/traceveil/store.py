@@ -20,7 +20,7 @@ class TraceStore:
     ):
         """Initialize trace storage and configure encryption.
         Traceveil requires an encryption key to protect sensitive trace data at rest.
-        Encrypted fields include request query strings, remote addresses, exceptions,
+        Encrypted fields include request query strings, exceptions,
         and captured trace event data.
 
         The encryption key must be a 32-byte, URL-safe base64-encoded Fernet key.
