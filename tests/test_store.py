@@ -153,6 +153,14 @@ def test_save_lazily_initializes_engine(tmp_path: Path):
     assert store.engine is not None
 
 
+def test_get_request_lazily_initializes_engine(tmp_path: Path):
+    store = construct_store(tmp_path)
+
+    assert store.get_request("missing") is None
+
+    assert store.engine is not None
+
+
 def test_get_requests_lazily_initializes_engine(tmp_path: Path):
     store = construct_store(tmp_path)
 
@@ -259,23 +267,68 @@ def test_save_encrypts_sensitive_columns_at_rest(tmp_path: Path):
     assert raw_event_data.startswith("gAAAA")
 
 
-def test_get_requests_orders_by_started_at_desc_and_limits_results(tmp_path: Path):
+def test_get_request_returns_none_for_missing_request(tmp_path: Path):
+    store = construct_store(tmp_path)
+
+    assert store.get_request("missing") is None
+
+
+def test_get_request_returns_matching_request(tmp_path: Path):
+    store = construct_store(tmp_path)
+
+    store.save(make_meta("req-1"), TraceBuffer(request_id="req-1", events=[]))
+
+    request = store.get_request("req-1")
+
+    assert request is not None
+    assert request.id == "req-1"
+    assert request.path == "/items"
+    assert request.method == "GET"
+
+
+def test_get_requests_filters_by_id_method_and_path(tmp_path: Path):
+    store = construct_store(tmp_path)
+
+    store.save(
+        make_meta("user-request", path="/users", started_at="2026-08-27T10:00:00"),
+        TraceBuffer(request_id="user-request", events=[]),
+    )
+    store.save(
+        make_meta("admin-request", path="/admin", started_at="2026-08-27T10:00:01"),
+        TraceBuffer(request_id="admin-request", events=[]),
+    )
+
+    assert [request.id for request in store.get_requests(q="user")] == ["user-request"]
+
+    assert [request.id for request in store.get_requests(q="/admin")] == [
+        "admin-request"
+    ]
+    assert [request.id for request in store.get_requests(q="GET")] == [
+        "admin-request",
+        "user-request",
+    ]
+
+
+def test_get_requests_applies_limit_after_filtering(tmp_path: Path):
     store = construct_store(tmp_path)
 
     for request_id, started_at in [
-        ("oldest", "2026-08-27T08:00:00"),
-        ("newest", "2026-08-27T10:00:00"),
-        ("middle", "2026-08-27T09:00:00"),
+        ("user-old", "2026-08-27T08:00:00"),
+        ("admin", "2026-08-27T09:00:00"),
+        ("user-new", "2026-08-27T10:00:00"),
     ]:
         store.save(
-            make_meta(request_id, started_at=started_at),
+            make_meta(
+                request_id,
+                path="/users" if request_id.startswith("user") else "/admin",
+                started_at=started_at,
+            ),
             TraceBuffer(request_id=request_id, events=[]),
         )
 
-    assert [request.id for request in store.get_requests(limit=2)] == [
-        "newest",
-        "middle",
-    ]
+    requests = store.get_requests(limit=1, q="user")
+
+    assert [request.id for request in requests] == ["user-new"]
 
 
 def test_get_events_returns_only_matching_request_events_in_sequence_order(

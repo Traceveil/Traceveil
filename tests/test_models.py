@@ -17,13 +17,13 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, Session
 
 from traceveil.crypto import EncryptedText, configure_encryption
-from traceveil.models import Base, Request, TraceEvent
+from traceveil.models import Base, TraceEvent, TraceRequest
 
 FERNET_KEY = "YJn3FCIidvqyJAxguT6bS6_aF4Stw2ndKlJemLk-ltA="
 
 
-def _make_request() -> Request:
-    return Request(
+def _make_request() -> TraceRequest:
+    return TraceRequest(
         id="req-1",
         method="GET",
         path="/items",
@@ -97,7 +97,7 @@ def test_models_define_expected_tables_and_columns():
 
 
 def test_models_define_expected_python_types():
-    request_types = get_type_hints(Request)
+    request_types = get_type_hints(TraceRequest)
     event_types = get_type_hints(TraceEvent)
 
     # Request
@@ -124,11 +124,11 @@ def test_models_define_expected_python_types():
     assert event_types["line"] == Mapped[int]
     assert event_types["ts_ms"] == Mapped[float]
     assert event_types["data"] == Mapped[str]
-    assert event_types["request"] == Mapped[Request]
+    assert event_types["request"] == Mapped[TraceRequest]
 
 
 def test_models_define_expected_sqlalchemy_types():
-    request_columns = Request.__table__.columns
+    request_columns = TraceRequest.__table__.columns
     event_columns = TraceEvent.__table__.columns
 
     # Request
@@ -184,7 +184,7 @@ def test_request_event_relationship_orders_by_sequence():
         session.commit()
 
     with Session(engine) as session:
-        request: Request | None = session.get(Request, "req-1")
+        request: TraceRequest | None = session.get(TraceRequest, "req-1")
 
         assert request is not None
         assert [event.seq for event in request.events] == [1, 2]
@@ -200,10 +200,10 @@ def test_request_delete_cascades_to_events():
         session.commit()
 
     with Session(engine) as session:
-        request: Request = session.get(Request, "req-1")
+        request: TraceRequest = session.get(TraceRequest, "req-1")
         session.delete(request)
         session.commit()
 
     with Session(engine) as session:
-        assert session.get(Request, "req-1") is None
+        assert session.get(TraceRequest, "req-1") is None
         assert session.query(TraceEvent).count() == 0

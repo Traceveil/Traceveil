@@ -2,11 +2,10 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
-from sqlalchemy.orm import Session
 
-from traceveil.models import Request
+from traceveil.models import TraceRequest
 from traceveil.store import TraceStore
 
 
@@ -55,7 +54,8 @@ class TraceveilAPI:
         self.router = APIRouter()
         self._register_routes()
 
-    def _prepare_trace_reesponse(self, request: Request) -> TraceResponse:
+    @staticmethod
+    def _prepare_trace_response(request: TraceRequest) -> TraceResponse:
         return TraceResponse(
             id=request.id,
             method=request.method,
@@ -90,9 +90,7 @@ class TraceveilAPI:
             methods=["DELETE"],
             response_model=DeleteAllTracesResponse,
             summary="Delete all traces",
-            description=(
-                "Delete all captured request traces from the Traceveil store."
-            ),
+            description="Delete all captured request traces from the Traceveil store.",
         )
 
         self.router.add_api_route(
@@ -109,33 +107,21 @@ class TraceveilAPI:
 
         self.router.add_api_route(
             "/{request_id}",
-            response_model=DeleteTraceResponse,
             endpoint=self.delete_trace,
+            response_model=DeleteTraceResponse,
             methods=["DELETE"],
             summary="Delete a trace",
             description="Delete a single captured request trace by its ID.",
         )
 
-    def list_traces(self, limit: int = 100, q: str = "") -> list[TraceResponse]:
+    def list_traces(
+        self, limit: int = Query(default=100, ge=1, le=500), q: str = ""
+    ) -> list[TraceResponse]:
         """Return a list of captured request traces."""
-        limit = min(limit, 500)
-        self.store._ensure_initialized()
 
-        with Session(self.store.engine) as session:
-            query = session.query(Request)
+        requests = self.store.get_requests(limit=limit, q=q)
 
-            if q:
-                pattern = f"%{q}%"
-
-                query = query.filter(
-                    (Request.path.like(pattern))
-                    | (Request.method.like(pattern))
-                    | (Request.id.like(pattern))
-                )
-
-            requests = query.order_by(Request.started_at.desc()).limit(limit).all()
-
-            return [self._prepare_trace_reesponse(request) for request in requests]
+        return [self._prepare_trace_response(request) for request in requests]
 
     def delete_all_traces(self) -> DeleteAllTracesResponse:
         """Delete all captured request traces."""
@@ -145,18 +131,19 @@ class TraceveilAPI:
 
     def trace_detail(self, request_id: str) -> TraceDetailResponse:
         """Return detailed information for a captured request trace."""
-        self.store._ensure_initialized()
+        request = self.store.get_request(request_id)
 
-        with Session(self.store.engine) as session:
-            request = session.query(Request).filter(Request.id == request_id).first()
+        if request is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Trace not found",
+            )
 
-            if request is None:
-                raise HTTPException(
-                    status_code=404,
-                    detail="Trace not found",
-                )
+        events = self.store.get_events(request_id)
 
-            events = [
+        return TraceDetailResponse(
+            request=self._prepare_trace_response(request),
+            events=[
                 TraceEventData(
                     seq=event.seq,
                     type=event.type,
@@ -166,13 +153,9 @@ class TraceveilAPI:
                     ts_ms=event.ts_ms,
                     data=event.data,
                 )
-                for event in request.events
-            ]
-
-            return TraceDetailResponse(
-                request=self._prepare_trace_reesponse(request),
-                events=events,
-            )
+                for event in events
+            ],
+        )
 
     def delete_trace(self, request_id: str) -> DeleteTraceResponse:
         """Delete a captured request trace by ID."""
