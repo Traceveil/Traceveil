@@ -107,8 +107,8 @@ class TraceveilAPI:
 
         self.router.add_api_route(
             "/{request_id}",
-            response_model=DeleteTraceResponse,
             endpoint=self.delete_trace,
+            response_model=DeleteTraceResponse,
             methods=["DELETE"],
             summary="Delete a trace",
             description="Delete a single captured request trace by its ID.",

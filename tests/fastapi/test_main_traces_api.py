@@ -586,7 +586,7 @@ def test_trace_router_delete_endpoints(tmp_path: Path):
     assert response.json() == {"deleted": True, "count": 1}
 
 
-def test_trace_router_returns_404_for_missing_trace(tmp_path: Path):
+def test_get_trace_router_returns_404_for_missing_trace(tmp_path: Path):
     store = construct_store(tmp_path)
 
     app = FastAPI()
@@ -594,6 +594,19 @@ def test_trace_router_returns_404_for_missing_trace(tmp_path: Path):
     client = TestClient(app)
 
     response = client.get(f"{TRACES_API}/missing")
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Trace not found"
+
+
+def test_delete_trace_router_returns_404_for_missing_trace(tmp_path: Path):
+    store = construct_store(tmp_path)
+
+    app = FastAPI()
+    configure_traceveil(app, store, trace_roots=TRACE_ROOTS, mount=True)
+    client = TestClient(app)
+
+    response = client.delete(f"{TRACES_API}/missing")
 
     assert response.status_code == 404
     assert response.json()["detail"] == "Trace not found"
