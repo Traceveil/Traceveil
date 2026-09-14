@@ -169,11 +169,7 @@ class TraceStore:
         self._ensure_initialized()
 
         with Session(self.engine) as session:
-            session.query(TraceEvent).delete(synchronize_session=False)
-            request_count = session.query(TraceRequest).delete(
-                synchronize_session=False
-            )
-
+            request_count = session.execute(delete(TraceRequest)).rowcount or 0
+            session.execute(delete(TraceEvent))
             session.commit()
-
             return request_count
