@@ -12,7 +12,7 @@ class Base(DeclarativeBase):
     pass
 
 
-class Request(Base):
+class TraceRequest(Base):
     __tablename__ = "requests"
 
     # id, method, path must stay plaintext;
@@ -52,6 +52,6 @@ class TraceEvent(Base):
     ts_ms: Mapped[float] = mapped_column(Float)
     data: Mapped[str] = mapped_column(EncryptedText)
 
-    request: Mapped[Request] = relationship(
+    request: Mapped[TraceRequest] = relationship(
         back_populates="events",
     )
