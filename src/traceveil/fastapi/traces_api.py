@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
 from traceveil.models import TraceRequest
@@ -114,9 +114,10 @@ class TraceveilAPI:
             description="Delete a single captured request trace by its ID.",
         )
 
-    def list_traces(self, limit: int = 100, q: str = "") -> list[TraceResponse]:
+    def list_traces(
+        self, limit: int = Query(default=100, ge=1, le=500), q: str = ""
+    ) -> list[TraceResponse]:
         """Return a list of captured request traces."""
-        limit = min(limit, 500)
 
         requests = self.store.get_requests(limit=limit, q=q)
 
