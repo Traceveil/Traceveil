@@ -16,7 +16,7 @@ class TraceStore:
         self,
         *,
         trace_encryption_key: str,
-        sqlite_db_path: str = "traces.db",
+        database_url: str,
     ):
         """Initialize trace storage and configure encryption.
         Traceveil requires an encryption key to protect sensitive trace data at rest.
@@ -35,10 +35,10 @@ class TraceStore:
                 A Fernet encryption key used to encrypt sensitive trace data at rest.
                 This value is required.
 
-            sqlite_db_path:
-                SQLite Database file path.
+            database_url:
+                URL for the database.
         """
-        self.db_path = sqlite_db_path
+        self.db_url = database_url
         configure_encryption(trace_encryption_key)
         self.engine = None
         self._init_lock = threading.Lock()
@@ -53,12 +53,10 @@ class TraceStore:
             if self.engine is not None:
                 return
 
-            db_str = f"sqlite:///{self.db_path}"
-
             engine = create_engine(
-                db_str,
+                self.db_url,
                 connect_args={"check_same_thread": False}
-                if db_str.startswith("sqlite")
+                if self.db_url.startswith("sqlite")
                 else {},
             )
 

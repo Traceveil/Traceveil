@@ -166,7 +166,9 @@ class Traceveil:
 
         lines.extend([
             f"\033[1;33m  Reserved Prefix \033[0m {self.base_url}/*\n",
-            f"\033[1;31m  ⚠  Add to .gitignore: \033[0m {self.store.db_path}\n",
+            f"\033[1;31m  ⚠  Add to .gitignore: \033[0m {self.store.db_url.split('sqlite:///')[1]}\n"
+            if self.store.db_url.startswith("sqlite:///")
+            else "",
             "\033[1;36m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m\n",
         ])
 
