@@ -5,11 +5,11 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
+from cryptography.fernet import Fernet
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from tests.utils import ENDPOINT_TAG, TRACES_API, TRACES_UI, construct_store
 from traceveil.context import current_buffer
 from traceveil.fastapi import (
     configure_traceveil,
@@ -22,6 +22,12 @@ from traceveil.fastapi.traces_api import (
     TraceResponse,
 )
 from traceveil.store import TraceStore
+
+FERNET_KEY = Fernet.generate_key().decode()  # type: ignore
+
+TRACES_UI = "/traceveil"
+TRACES_API = "/traceveil/api"
+ENDPOINT_TAG = "Traceveil services"
 
 TRACE_ROOTS = (str(Path(__file__)),)
 
@@ -206,13 +212,12 @@ def test_delete_trace_response():
     assert response.request_id == "req_123"
 
 
-def test_disabled_configure_traceveil(tmp_path: Path):
+def test_disabled_configure_traceveil(trace_store: TraceStore):
     app = FastAPI()
-    store = construct_store(tmp_path)
 
     bypass_traceveil = configure_traceveil(
         app,
-        store,
+        trace_store,
         trace_roots=TRACE_ROOTS,
         enabled=False,
         mount=True,
@@ -230,11 +235,10 @@ def test_disabled_configure_traceveil(tmp_path: Path):
 
 
 def test_configure_traceveil_applies_dependencies_to_mounted_routes(
-    tmp_path: Path,
+    trace_store: TraceStore,
 ):
 
     app = FastAPI()
-    store = construct_store(tmp_path)
 
     async def require_traceveil_access(
         x_traceveil_auth: str | None = Header(default=None),
@@ -244,7 +248,7 @@ def test_configure_traceveil_applies_dependencies_to_mounted_routes(
 
     configure_traceveil(
         app,
-        store,
+        trace_store,
         trace_roots=TRACE_ROOTS,
         mount=True,
         dependencies=[Depends(require_traceveil_access)],
@@ -266,14 +270,13 @@ def test_configure_traceveil_applies_dependencies_to_mounted_routes(
 
 
 def test_configure_traceveil_does_not_mount_routes_and_checks_bypass_traceveil_for_traceveil_routes(
-    tmp_path: Path,
+    trace_store: TraceStore,
 ):
     app = FastAPI()
-    store = construct_store(tmp_path)
 
     bypass_traceveil = configure_traceveil(
         app,
-        store,
+        trace_store,
         trace_roots=TRACE_ROOTS,
         mount=False,
     )
@@ -294,14 +297,13 @@ def test_configure_traceveil_does_not_mount_routes_and_checks_bypass_traceveil_f
 
 
 def test_configure_traceveil_mount_routes_and_checks_bypass_traceveil_for_traceveil_and_mock_user_application_routes(
-    tmp_path: Path,
+    trace_store: TraceStore,
 ):
     app = FastAPI()
-    store = construct_store(tmp_path)
 
     bypass_traceveil = configure_traceveil(
         app,
-        store,
+        trace_store,
         trace_roots=TRACE_ROOTS,
         sample=lambda scope: True,
         mount=True,
@@ -328,10 +330,9 @@ def test_configure_traceveil_mount_routes_and_checks_bypass_traceveil_for_tracev
 
 
 def test_configure_traceveil_mount_routes_ignore_paths_and_traces_mock_user_application_requests(
-    tmp_path: Path,
+    trace_store: TraceStore,
 ):
     app = FastAPI()
-    store = construct_store(tmp_path)
 
     @app.get("/hello")
     async def hello_get():
@@ -350,7 +351,7 @@ def test_configure_traceveil_mount_routes_ignore_paths_and_traces_mock_user_appl
 
     configure_traceveil(
         app,
-        store,
+        trace_store,
         trace_roots=TRACE_ROOTS,
         sample=lambda scope: True,
         ignore_paths={
@@ -419,14 +420,13 @@ def test_configure_traceveil_mount_routes_ignore_paths_and_traces_mock_user_appl
 
 
 def test_traceveil_traces_async_endpoint_without_spurious_resume_events(
-    tmp_path: Path,
+    trace_store: TraceStore,
 ):
     app = FastAPI()
-    store = construct_store(tmp_path)
 
     configure_traceveil(
         app,
-        store,
+        trace_store,
         trace_roots=TRACE_ROOTS,
         mount=True,
         add_trace_id_header=True,
@@ -467,13 +467,12 @@ def test_traceveil_traces_async_endpoint_without_spurious_resume_events(
     assert not any(event["type"] in {"resume", "yield"} for event in endpoint_events)
 
 
-def test_traceveil_traces_sync_endpoint_in_threadpool(tmp_path: Path):
+def test_traceveil_traces_sync_endpoint_in_threadpool(trace_store: TraceStore):
     app = FastAPI()
-    store = construct_store(tmp_path)
 
     configure_traceveil(
         app,
-        store,
+        trace_store,
         trace_roots=TRACE_ROOTS,
         mount=True,
         add_trace_id_header=True,
@@ -509,14 +508,15 @@ def test_traceveil_traces_sync_endpoint_in_threadpool(tmp_path: Path):
     assert endpoint_events[-1]["data"] == '{"return_value": "42"}'
 
 
-def test_configure_traceveil_registers_traceveil_services(
-    tmp_path: Path,
-):
+def test_configure_traceveil_registers_traceveil_services(trace_store: TraceStore):
     app = FastAPI()
-    store = construct_store(tmp_path)
 
     configure_traceveil(
-        app, store, trace_roots=TRACE_ROOTS, sample=lambda scope: False, mount=True
+        app,
+        trace_store,
+        trace_roots=TRACE_ROOTS,
+        sample=lambda scope: False,
+        mount=True,
     )
 
     client = TestClient(app)
@@ -534,18 +534,21 @@ def test_configure_traceveil_registers_traceveil_services(
     ]
 
 
-def test_trace_router_lists_filters_and_returns_details(tmp_path: Path):
-    store = construct_store(tmp_path)
+def test_trace_router_lists_filters_and_returns_details(trace_store: TraceStore):
 
-    save_trace(store, "req-1", path="/alpha", started_at="2026-08-27T08:00:00")
-    save_trace(store, "req-2", path="/beta", started_at="2026-08-27T10:00:00")
+    save_trace(trace_store, "req-1", path="/alpha", started_at="2026-08-27T08:00:00")
+    save_trace(trace_store, "req-2", path="/beta", started_at="2026-08-27T10:00:00")
     save_trace(
-        store, "req-3", path="/gamma", method="POST", started_at="2026-08-27T11:00:00"
+        trace_store,
+        "req-3",
+        path="/gamma",
+        method="POST",
+        started_at="2026-08-27T11:00:00",
     )
 
     app = FastAPI()
 
-    configure_traceveil(app, store, trace_roots=TRACE_ROOTS, mount=True)
+    configure_traceveil(app, trace_store, trace_roots=TRACE_ROOTS, mount=True)
 
     client = TestClient(app)
 
@@ -567,13 +570,12 @@ def test_trace_router_lists_filters_and_returns_details(tmp_path: Path):
     assert body["events"][0]["data"] == '{"message": "first"}'
 
 
-def test_trace_router_delete_endpoints(tmp_path: Path):
-    store = construct_store(tmp_path)
-    save_trace(store, "req-1", path="/alpha")
-    save_trace(store, "req-2", path="/beta")
+def test_trace_router_delete_endpoints(trace_store: TraceStore):
+    save_trace(trace_store, "req-1", path="/alpha")
+    save_trace(trace_store, "req-2", path="/beta")
 
     app = FastAPI()
-    configure_traceveil(app, store, trace_roots=TRACE_ROOTS, mount=True)
+    configure_traceveil(app, trace_store, trace_roots=TRACE_ROOTS, mount=True)
 
     client = TestClient(app)
 
@@ -586,11 +588,10 @@ def test_trace_router_delete_endpoints(tmp_path: Path):
     assert response.json() == {"deleted": True, "count": 1}
 
 
-def test_get_trace_router_returns_404_for_missing_trace(tmp_path: Path):
-    store = construct_store(tmp_path)
+def test_get_trace_router_returns_404_for_missing_trace(trace_store: TraceStore):
 
     app = FastAPI()
-    configure_traceveil(app, store, trace_roots=TRACE_ROOTS, mount=True)
+    configure_traceveil(app, trace_store, trace_roots=TRACE_ROOTS, mount=True)
     client = TestClient(app)
 
     response = client.get(f"{TRACES_API}/missing")
@@ -599,11 +600,10 @@ def test_get_trace_router_returns_404_for_missing_trace(tmp_path: Path):
     assert response.json()["detail"] == "Trace not found"
 
 
-def test_delete_trace_router_returns_404_for_missing_trace(tmp_path: Path):
-    store = construct_store(tmp_path)
+def test_delete_trace_router_returns_404_for_missing_trace(trace_store: TraceStore):
 
     app = FastAPI()
-    configure_traceveil(app, store, trace_roots=TRACE_ROOTS, mount=True)
+    configure_traceveil(app, trace_store, trace_roots=TRACE_ROOTS, mount=True)
     client = TestClient(app)
 
     response = client.delete(f"{TRACES_API}/missing")

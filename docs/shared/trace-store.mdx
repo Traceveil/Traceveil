@@ -18,7 +18,7 @@ from traceveil import TraceStore
 
 store = TraceStore(
     trace_encryption_key=os.environ["TRACE_ENCRYPTION_KEY"],
-    sqlite_db_path="mytraces.db",
+    database_url=os.environ["DATABASE_URL"]
 )
 ```
 
@@ -31,8 +31,8 @@ store = TraceStore(
 </ParamField>
 
 
-<ParamField path="sqlite_db_path" type="string" default="traces.db">
-	The path to the SQLite database used to store trace data.
+<ParamField path="database_url" type="string" required>
+	The URL of the database used to store trace data.
 
 	<Info>
 		Make sure the application has permission to create and write to the configured location.

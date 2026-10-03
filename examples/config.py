@@ -11,6 +11,7 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
+    database_url: str = Field(alias="DATABASE_URL", default="sqlite:///traceveil.db")
     trace_encryption_key: str = Field(alias="TRACE_ENCRYPTION_KEY")
 
 

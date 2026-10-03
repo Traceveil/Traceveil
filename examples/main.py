@@ -17,6 +17,7 @@ app = FastAPI()
 
 store = TraceStore(
     trace_encryption_key=settings.trace_encryption_key,
+    database_url=settings.database_url,
 )
 
 bypass_paths = configure_traceveil(
