@@ -3,17 +3,29 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Literal
 
 from fastapi import FastAPI
+from fastapi.params import Depends
 from fastapi.responses import HTMLResponse
+from pydantic import BaseModel, Field
 
 from traceveil.fastapi.middleware import ASGITracingMiddleware
 from traceveil.fastapi.traces_api import TraceveilAPI
 from traceveil.store import TraceStore
 from traceveil.tracer import RequestTracer
 
-IgnorePaths = dict[str, set[str]]
+VALID_METHODS = Literal["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD", "*"]
+
+
+class IgnoredPath(BaseModel):
+    path: str | None = Field(
+        default=None, description="The path to ignore for tracing."
+    )
+    methods: set[VALID_METHODS] = Field(
+        default={"*"},
+        description="HTTP methods to ignore. '*' matches all methods.",
+    )
 
 
 class Traceveil:
@@ -23,25 +35,28 @@ class Traceveil:
         store: TraceStore,
         *,
         trace_roots: Sequence[str],
-        ignore_paths: IgnorePaths | None = None,
+        ignore_paths: list[IgnoredPath] | None = None,
         enabled: bool = True,
         capture_lines: bool = True,
         capture_globals: bool = False,
         sample: Callable[[dict], bool] = lambda scope: True,
         max_events: int = 5000,
-        dependencies: Sequence[Callable[..., Any]] | None = None,
+        dependencies: Sequence[Depends] | None = None,
         mount: bool = False,
         add_trace_id_header: bool = False,
     ):
         self.app = app
         self.store = store
         self.mount = mount
+        self.endpoint_tag = "Traceveil services"
 
-        self.ignore_paths = {
-            path: {method.upper() for method in methods}
-            for path, methods in (ignore_paths or {}).items()
-            if path is not None
-        }
+        self.ignore_paths: dict[str, set[VALID_METHODS]] = {}
+        for rule in ignore_paths or []:
+            if rule.path is None:
+                continue
+
+            self.ignore_paths.setdefault(rule.path, set()).update(rule.methods)
+
         self.dependencies = dependencies or []
         self.add_trace_id_header = add_trace_id_header
 
@@ -65,8 +80,6 @@ class Traceveil:
     def configure(self) -> Callable[[str], bool]:
         if not self.enabled:
             return lambda path: False
-
-        self.endpoint_tag = "Traceveil services"
 
         if self.mount:
             self._register_dashboard()
@@ -181,12 +194,12 @@ def configure_traceveil(
     *,
     enabled: bool = True,
     trace_roots: Sequence[str] = (".",),
-    ignore_paths: IgnorePaths | None = None,
+    ignore_paths: list[IgnoredPath] | None = None,
     sample: Callable[[dict], bool] = lambda scope: True,
     capture_lines: bool = True,
     capture_globals: bool = False,
     max_events: int = 5000,
-    dependencies: Sequence[Callable[..., Any]] | None = None,
+    dependencies: Sequence[Depends] | None = None,
     mount: bool = False,
     add_trace_id_header: bool = False,
 ) -> Callable[[str], bool]:

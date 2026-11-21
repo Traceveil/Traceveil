@@ -1,5 +1,10 @@
-from traceveil.fastapi.main import configure_traceveil
+from traceveil.fastapi.main import IgnoredPath, configure_traceveil
 from traceveil.fastapi.middleware import ASGITracingMiddleware
 from traceveil.fastapi.traces_api import TraceveilAPI
 
-__all__ = ["ASGITracingMiddleware", "TraceveilAPI", "configure_traceveil"]
+__all__ = [
+    "ASGITracingMiddleware",
+    "IgnoredPath",
+    "TraceveilAPI",
+    "configure_traceveil",
+]
