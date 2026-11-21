@@ -14,6 +14,7 @@ from traceveil.context import current_buffer
 from traceveil.fastapi import (
     configure_traceveil,
 )
+from traceveil.fastapi.main import IgnoredPath
 from traceveil.fastapi.traces_api import (
     DeleteAllTracesResponse,
     DeleteTraceResponse,
@@ -354,10 +355,10 @@ def test_configure_traceveil_mount_routes_ignore_paths_and_traces_mock_user_appl
         trace_store,
         trace_roots=TRACE_ROOTS,
         sample=lambda scope: True,
-        ignore_paths={
-            "/ignored-all-methods": {"*"},
-            "/hello": {"POST"},
-        },
+        ignore_paths=[
+            IgnoredPath(path="/ignored-all-methods"),
+            IgnoredPath(path="/hello", methods={"POST"}),
+        ],
         mount=True,
         add_trace_id_header=True,
     )

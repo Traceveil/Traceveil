@@ -5,8 +5,8 @@ import uuid
 from collections.abc import Callable
 from datetime import datetime
 
-from fastapi import FastAPI
 from fastapi.concurrency import run_in_threadpool
+from starlette.types import ASGIApp
 
 from traceveil.context import RequestBuffer, current_buffer
 from traceveil.store import TraceStore
@@ -34,7 +34,7 @@ class ASGITracingMiddleware:
 
     def __init__(
         self,
-        app: FastAPI,
+        app: ASGIApp,
         tracer: RequestTracer,
         store: TraceStore,
         add_trace_id_header: bool,
@@ -98,7 +98,7 @@ class ASGITracingMiddleware:
                 # ServerErrorMiddleware outside this middleware will convert
                 # the exception into a 500 response, which does not pass
                 # through our send_wrapper.
-                status_holder["code"] = 500
+                status_holder["code"] = 500  # type: ignore
             raise
         finally:
             self.tracer.disable()

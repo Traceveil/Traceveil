@@ -1,5 +1,7 @@
 import asyncio
 import os
+import sys
+from pathlib import Path
 
 from app.api.circular import router as circular_api_router
 from app.api.decorator import router as decorator_api_router
@@ -9,7 +11,13 @@ from fastapi import FastAPI, HTTPException
 from middlewares import RateLimitMiddleware
 
 from traceveil import TraceStore
-from traceveil.fastapi import configure_traceveil
+from traceveil.fastapi import IgnoredPath, configure_traceveil
+
+# Ensure traceveil is importable even when the package isn't installed
+_src = str(Path(__file__).resolve().parent.parent / "src")
+if _src not in sys.path:
+    sys.path.insert(0, _src)
+
 
 settings = get_settings()
 
@@ -20,23 +28,23 @@ store = TraceStore(
     database_url=settings.database_url,
 )
 
-bypass_paths = configure_traceveil(
+is_traceveil_path = configure_traceveil(
     app,
     store,
     mount=True,
-    ignore_paths={
-        app.docs_url: {"*"},
-        app.openapi_url: {"*"},
-        app.redoc_url: {"*"},
-        app.swagger_ui_oauth2_redirect_url: {"*"},
-        # "/checkout": {"GET"},
-    },
+    ignore_paths=[
+        IgnoredPath(path=app.docs_url),
+        IgnoredPath(path=app.openapi_url),
+        IgnoredPath(path=app.redoc_url),
+        IgnoredPath(path=app.swagger_ui_oauth2_redirect_url),
+        # IgnoredPath(path="/checkout", methods={"GET"}),
+    ],
     trace_roots=(os.path.dirname(__file__),),
 )
 
 app.add_middleware(
     RateLimitMiddleware,
-    skip_paths=[bypass_paths],
+    skip_paths=[is_traceveil_path],
 )
 
 USERS = {1: {"name": "Ada", "member": True}, 2: {"name": "Grace", "member": False}}

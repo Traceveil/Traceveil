@@ -1,12 +1,14 @@
 from collections.abc import Callable
 
+from starlette.types import ASGIApp
+
 SkipPath = Callable[[str], bool]
 
 
 class RateLimitMiddleware:
     def __init__(
         self,
-        app,
+        app: ASGIApp,
         *,
         skip_paths: list[SkipPath] | None = None,
     ):

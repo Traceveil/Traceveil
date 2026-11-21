@@ -12,12 +12,7 @@ from traceveil.models import Base, TraceEvent, TraceRequest
 
 
 class TraceStore:
-    def __init__(
-        self,
-        *,
-        trace_encryption_key: str,
-        database_url: str,
-    ):
+    def __init__(self, *, trace_encryption_key: str, database_url: str):
         """Initialize trace storage and configure encryption.
         Traceveil requires an encryption key to protect sensitive trace data at rest.
         Encrypted fields include request query strings, exceptions,
@@ -168,6 +163,6 @@ class TraceStore:
 
         with Session(self.engine) as session:
             session.execute(delete(TraceEvent))
-            request_count = session.execute(delete(TraceRequest)).rowcount or 0
+            request_count = session.execute(delete(TraceRequest)).rowcount or 0  # type: ignore
             session.commit()
             return request_count
