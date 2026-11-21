@@ -1,6 +1,6 @@
 ---
 title: FastAPI
-description: Configure Traceveil to trace synchronous and asynchronous FastAPI requests with optional dashboard, API, authentication, and trace ID response headers.
+description: Integrate Traceveil with synchronous and asynchronous FastAPI applications, with an optional dashboard, API, authentication, and trace ID response headers.
 ---
 
 import TraceStore from "/shared/trace-store.mdx";
@@ -45,62 +45,83 @@ Install the FastAPI integration using your preferred Python package manager.
 
 ## Configure FastAPI
 
-Add Traceveil to your FastAPI application using `configure_traceveil`:
+Create a `FastAPITraceveil` instance, then attach it to your application with `init_app`:
 
 ```python main.py
 import os
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 
 from traceveil import TraceStore
-from traceveil.fastapi import configure_traceveil
+from traceveil.fastapi import FastAPITraceveil
 
 app = FastAPI()
 
 store = TraceStore(...)
 
-bypass_traceveil = configure_traceveil(
-    app,
+traceveil = FastAPITraceveil(
     store,
     trace_roots=[os.path.dirname(__file__)],
-    sample=lambda scope: True,
-    mount=True,
     add_trace_id_header=True,
+)
+
+traceveil.init_app(
+    app,
+    enabled=True,
+    dependencies=[Depends(require_admin)],
 )
 ```
 
+`init_app` mounts the dashboard and API at `prefix` (default `/traceveil`) and adds the tracing middleware.
+
 <Note>
-    Traceveil traces both `async def` and regular `def` FastAPI endpoints. The dashboard and API are **not mounted by default**. Set `mount=True` to expose `/traceveil` and `/traceveil/api`.
+    Traceveil traces both `async def` and regular `def` FastAPI endpoints.
 </Note>
 
-### `configure_traceveil` parameters
+<Warning>
+    The dashboard and API expose captured debugging information. Always protect them with `dependencies` unless the application is only reachable by trusted users.
+</Warning>
 
-<ParamField path="app" type="FastAPI" required>
-    The FastAPI application to integrate with Traceveil.
+<Warning>
+    Call `init_app` while the application is being created, before it starts serving requests. Calling it a second time on the same app raises a `RuntimeError`.
+</Warning>
 
-    Traceveil installs its request tracing middleware on this application. When `mount=True`, it also registers the Traceveil dashboard and trace-management API routes.
-
-</ParamField>
+### `FastAPITraceveil` parameters
 
 <ParamField path="store" type="TraceStore" required>
     The `TraceStore` instance used to persist captured request traces.
 
-    - Configure the store separately and pass the same instance to `configure_traceveil`.
+    - Configure the store separately and pass the same instance to `FastAPITraceveil`.
 
 </ParamField>
 
-<ParamField path="trace_roots" type="Sequence[str]" default="('.',)">
+<ParamField path="trace_roots" type="Sequence[str]" required>
     Directories containing application source code that Traceveil should consider when collecting execution information.
 
     For a typical application:
 
     ```python
-    trace_roots=(os.path.dirname(__file__),)
+    trace_roots=[os.path.dirname(__file__)]
     ```
 
 </ParamField>
 
-<ParamField path="sample" type="Callable" default="lambda scope: True">
+<ParamField path="prefix" type="str" default="/traceveil">
+    URL prefix where the dashboard and API are served. The dashboard is available at `prefix` and the API at `{prefix}/api`.
+
+    ```python
+    FastAPITraceveil(store, trace_roots=[...], prefix="/_debug/traces")
+    ```
+
+    Everything under this prefix is reserved for Traceveil and is never traced.
+
+    <Note>
+        The router must be mounted at this exact prefix. The dashboard and the reserved-path check are built from it. `init_app` handles this for you.
+    </Note>
+
+</ParamField>
+
+<ParamField path="sample" type="Callable[[Scope], bool]" default="lambda scope: True">
     A function that determines whether an incoming request should be traced.
 
     <Accordion title="Request Sampling Function" icon="route">
@@ -120,29 +141,35 @@ bypass_traceveil = configure_traceveil(
 
 </ParamField>
 
-<ParamField path="ignore_paths" type="dict[str, set[str]]" default="None">
+<ParamField path="ignore_paths" type="list[IgnoredPath]" default="None">
     Request paths and HTTP methods that should be excluded from tracing.
 
-    The dictionary maps each request path to a set of HTTP methods. Use `"*"` to ignore all methods for a path.
+    Each `IgnoredPath` has a `path` and a set of `methods`. Methods default to `{"*"}`, which matches all methods.
 
     <Accordion title="Examples" icon="route">
         FastAPI applications commonly exclude automatically generated documentation routes:
 
         ```python main.py
-        ignore_paths={
+        from traceveil.fastapi import IgnoredPath
+
+        ignore_paths=[
             # Ignore all methods for these paths
-            app.docs_url: {"*"},
-            app.openapi_url: {"*"},
-            app.redoc_url: {"*"},
-            app.swagger_ui_oauth2_redirect_url: {"*"},
+            IgnoredPath(path=app.docs_url),
+            IgnoredPath(path=app.openapi_url),
+            IgnoredPath(path=app.redoc_url),
+            IgnoredPath(path=app.swagger_ui_oauth2_redirect_url),
 
             # Ignore only GET requests for this path
-            "/ignore-me": {"GET"},
-        }
+            IgnoredPath(path="/ignore-me", methods={"GET"}),
+        ]
         ```
 
-        Method names are case-insensitive, so `"GET"` and `"get"` are equivalent.
+        Methods must be uppercase (`"GET"`, `"POST"`, ...) or `"*"`.
     </Accordion>
+
+    <Note>
+        Paths are matched **exactly**. Prefixes and path templates such as `/users/{id}` are not supported.
+    </Note>
 
     <Info>
         Traceveil automatically excludes its own routes from tracing, including:
@@ -153,7 +180,7 @@ bypass_traceveil = configure_traceveil(
         /traceveil/api/<request_id>
         ```
 
-        This prevents Traceveil from recording requests to its own dashboard and API as application traces.
+        This prevents Traceveil from recording requests to its own dashboard and API as application traces. If you change `prefix`, the new prefix is excluded instead.
     </Info>
 
 </ParamField>
@@ -180,7 +207,6 @@ bypass_traceveil = configure_traceveil(
 
 </ParamField>
 
-
 <ParamField path="max_events" type="int" default="5000">
     The maximum number of execution events captured for a single request.
 
@@ -188,61 +214,6 @@ bypass_traceveil = configure_traceveil(
 
     <Tip>
         A higher limit allows more execution information to be captured but can increase memory usage and the amount of data stored for each request.
-    </Tip>
-
-</ParamField>
-
-<ParamField path="dependencies" type="Sequence[Callable]" default="None">
-    FastAPI dependencies applied to the Traceveil dashboard and API routes.
-
-    Use this to protect Traceveil's debugging interface with your application's authentication or authorization dependencies.
-
-    For example:
-
-    ```python main.py
-    from fastapi import Depends
-
-    configure_traceveil(
-        app,
-        store,
-        mount=True,
-        dependencies=[Depends(require_admin)],
-    )
-    ```
-
-    <Warning>
-        The Traceveil dashboard and API expose captured debugging information and should not be accessible to untrusted users.
-    </Warning>
-
-</ParamField>
-
-<ParamField path="mount" type="boolean" default="false">
-    Controls whether Traceveil mounts its dashboard and trace-management API.
-
-    When enabled, Traceveil exposes:
-
-    ```http
-    /traceveil
-    /traceveil/api
-    ```
-
-    The dashboard and API are not mounted when `mount=False`.
-
-    <Tip>
-        Keep this disabled unless you explicitly need the Traceveil dashboard or API.
-    </Tip>
-
-</ParamField>
-
-<ParamField path="enabled" type="boolean" default="true">
-    Controls whether Traceveil is enabled for the FastAPI application.
-
-    When enabled, Traceveil installs its request tracing middleware and traces both synchronous and asynchronous FastAPI requests. The Traceveil dashboard and API are mounted separately using the `mount` option.
-
-    When disabled, Traceveil does not install the tracing middleware or register any Traceveil routes.
-
-    <Tip>
-        Set `enabled=False` when you want to keep the Traceveil configuration in your application but temporarily disable tracing.
     </Tip>
 
 </ParamField>
@@ -260,39 +231,87 @@ bypass_traceveil = configure_traceveil(
 
 </ParamField>
 
-### Return value
+### `init_app` parameters
 
-<ResponseField name="bypass_traceveil" type="Callable[[str], bool]">
-    A callable that returns `True` when the given request path belongs to Traceveil and should bypass application-level middleware such as rate limiting.
+<ParamField path="app" type="FastAPI" required>
+    The FastAPI application to instrument.
 
-    <Accordion title="Example usage" icon="route">
-        The `bypass_traceveil` function can be used in your application middleware to skip processing Traceveil's own routes.
+    `init_app` mounts the dashboard and API routes at `prefix` and installs the tracing middleware on this application.
 
-        For example, a rate-limiting middleware can use `bypass_traceveil` to avoid applying rate limits to Traceveil's dashboard and API routes:
+</ParamField>
 
-        ```python
-        if bypass_traceveil(path):
-            # Skip rate limiting for Traceveil routes
-            await self.app(scope, receive, send)
-            return
-        ```
+<ParamField path="enabled" type="boolean" default="false">
+    Controls whether Traceveil is attached to the application.
 
-        Output of `bypass_traceveil` for various paths:
+    When `False`, `init_app` does nothing: no middleware is installed and no routes are registered.
 
-        ```python
-        bypass_traceveil("/traceveil")         # True
-        bypass_traceveil("/traceveil-go")      # False
-        bypass_traceveil("/traceveil/api")     # True
-        bypass_traceveil("/traceveil/api/123") # True
-        bypass_traceveil("/users")             # False
-        ```
-    </Accordion>
+    ```python
+    traceveil.init_app(app, enabled=settings.DEBUG)
+    ```
 
-    <Note>
-        `bypass_traceveil` identifies Traceveil's reserved paths even when `mount=False`. This allows application middleware to consistently recognize and bypass the reserved `/traceveil` prefix.
-    </Note>
+    <Tip>
+        Use `enabled` to keep the Traceveil configuration in your code while turning it off in production.
+    </Tip>
 
-</ResponseField>
+</ParamField>
+
+<ParamField path="dependencies" type="Sequence[Depends]" default="None">
+    FastAPI dependencies applied to the Traceveil dashboard and API routes.
+
+    Use this to protect Traceveil's debugging interface with your application's authentication or authorization dependencies.
+
+    ```python main.py
+    from fastapi import Depends
+
+    traceveil.init_app(app, dependencies=[Depends(require_admin)])
+    ```
+
+    <Warning>
+        The Traceveil dashboard and API expose captured debugging information and should not be accessible to untrusted users.
+    </Warning>
+
+</ParamField>
+
+## Advanced: manual setup
+
+`init_app` is a convenience wrapper. For finer control, use the building blocks directly:
+
+```python main.py
+app.include_router(
+    traceveil.create_router(dependencies=[Depends(require_admin)]),
+    prefix=traceveil.prefix,
+)
+traceveil.add_middleware(app)
+```
+
+* **`create_router(dependencies=None, include_in_schema=False)`** returns an `APIRouter` with the dashboard and API. It has no side effects, so it is safe to call more than once. Mount it at `traceveil.prefix`.
+* **`add_middleware(app)`** adds the tracing middleware. Calling it twice on the same app raises a `RuntimeError`.
+
+Use this when you need to add the router to your own admin router, choose when the middleware is registered, or show the routes in your OpenAPI docs with `include_in_schema=True`.
+
+<Note>
+    Don't combine `init_app` with a manual `add_middleware` call on the same app. `init_app` already adds the middleware.
+</Note>
+
+## `bypass_traceveil`
+
+`traceveil.bypass_traceveil(path)` returns `True` when the given request path belongs to Traceveil and should bypass application-level middleware such as rate limiting.
+
+<Accordion title="Example output" icon="route">
+    With the default prefix:
+
+    ```python
+    traceveil.bypass_traceveil("/traceveil")         # True
+    traceveil.bypass_traceveil("/traceveil-go")      # False
+    traceveil.bypass_traceveil("/traceveil/api")     # True
+    traceveil.bypass_traceveil("/traceveil/api/123") # True
+    traceveil.bypass_traceveil("/users")             # False
+    ```
+</Accordion>
+
+<Note>
+    `bypass_traceveil` is always available, even when `init_app(..., enabled=False)` is used. Your middleware can recognize the reserved prefix consistently across environments.
+</Note>
 
 ## Start your application
 
@@ -304,7 +323,9 @@ uv run fastapi dev --reload
 
 Send a request to one of your application endpoints, whether it is defined with `async def` or regular `def`.
 
-When a request is traced, Traceveil adds an `x-trace-id` response header containing the ID of the captured trace when `add_trace_id_header=True`.
+When `add_trace_id_header=True`, traced responses include an `x-trace-id` header containing the ID of the captured trace.
+
+On startup, `init_app` prints the dashboard URL, the API URL, and, for file-based SQLite stores, a reminder to add the database file to `.gitignore`.
 
 ## Open the Traceveil dashboard
 
@@ -322,11 +343,11 @@ Traceveil's API is available under:
 /traceveil/api
 ```
 
-These routes are only available when `mount=True` is passed to `configure_traceveil()`.
+If you changed `prefix`, use your custom prefix instead.
 
 ## Bypass Traceveil from application middleware
 
-`configure_traceveil()` returns a callable that identifies Traceveil-owned paths.
+`traceveil.bypass_traceveil` identifies Traceveil-owned paths.
 
 This is useful when your application has middleware such as:
 
@@ -340,22 +361,23 @@ Your middleware can accept these path matchers through a `skip_paths` argument:
 
 ```python middleware.py
 from collections.abc import Callable
-from fastapi import FastAPI
+
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 SkipPath = Callable[[str], bool]
+
 
 class RateLimitMiddleware:
     def __init__(
         self,
-        app: FastAPI,
+        app: ASGIApp,
         *,
         skip_paths: list[SkipPath] | None = None,
     ):
-
         self.app = app
         self.skip_paths = skip_paths or []
 
-    async def __call__(self, scope, receive, send):
+    async def __call__(self, scope: Scope, receive: Receive, send: Send):
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
@@ -363,9 +385,12 @@ class RateLimitMiddleware:
         path = scope.get("path", "")
 
         if any(skip(path) for skip in self.skip_paths):
-            print(f"[RateLimit] Bypassing this middleware for path: {path}")
+            # Skip rate limiting for Traceveil routes
             await self.app(scope, receive, send)
             return
+
+        # ... apply rate limiting here ...
+        await self.app(scope, receive, send)
 ```
 
 Register the middleware with the Traceveil bypass function:
@@ -375,7 +400,7 @@ from middleware import RateLimitMiddleware
 
 app.add_middleware(
     RateLimitMiddleware,
-    skip_paths=[bypass_traceveil],
+    skip_paths=[traceveil.bypass_traceveil],
 )
 ```
 
@@ -388,8 +413,6 @@ Traceveil routes such as:
 ```
 
 will bypass the rate-limiting middleware.
-
-This keeps Traceveil's dashboard and API from being affected by application-level rate limiting or similar middleware.
 
 <Warning>
     Middleware bypassing only prevents your application middleware from processing Traceveil routes.

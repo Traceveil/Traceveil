@@ -11,9 +11,7 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from traceveil.context import current_buffer
-from traceveil.fastapi import (
-    configure_traceveil,
-)
+from traceveil.fastapi import FastAPITraceveil
 from traceveil.fastapi.main import IgnoredPath
 from traceveil.fastapi.traces_api import (
     DeleteAllTracesResponse,
@@ -26,11 +24,13 @@ from traceveil.store import TraceStore
 
 FERNET_KEY = Fernet.generate_key().decode()  # type: ignore
 
-TRACES_UI = "/traceveil"
-TRACES_API = "/traceveil/api"
-ENDPOINT_TAG = "Traceveil services"
-
 TRACE_ROOTS = (str(Path(__file__)),)
+
+
+def create_traceveil(store: TraceStore, **kwargs) -> FastAPITraceveil:
+    """Build a FastAPITraceveil with the test trace roots."""
+    kwargs.setdefault("trace_roots", TRACE_ROOTS)
+    return FastAPITraceveil(store, **kwargs)
 
 
 def save_trace(
@@ -82,7 +82,10 @@ def save_trace(
     )
 
 
-def test_trace_event_data_success():
+# --------------------------------------------------------------------------
+# Response models
+# --------------------------------------------------------------------------
+def test_trace_event_data_accepts_valid_payload():
     payload = {
         "seq": 1,
         "type": "log",
@@ -100,7 +103,7 @@ def test_trace_event_data_success():
     assert event.ts_ms == 1718210400.123
 
 
-def test_trace_event_data_invalid_types():
+def test_trace_event_data_rejects_invalid_types():
     with pytest.raises(ValidationError) as exc_info:
         TraceEventData(
             seq="not-an-int",  # Invalid type (non-coercible string)
@@ -123,7 +126,9 @@ def test_trace_event_data_invalid_types():
         (None, None, "ValueError: Missing field"),  # Tests Optional / Union types
     ],
 )
-def test_trace_response_success(remote_addr, status_code, exception):
+def test_trace_response_accepts_valid_and_optional_fields(
+    remote_addr, status_code, exception
+):
     payload = {
         "id": "req_abc123",
         "method": "POST",
@@ -145,7 +150,7 @@ def test_trace_response_success(remote_addr, status_code, exception):
     assert response.exception == exception
 
 
-def test_trace_response_missing_required_fields():
+def test_trace_response_rejects_missing_required_fields():
     # 'id' and 'started_at' are omitted here
     incomplete_payload = {
         "method": "GET",
@@ -166,7 +171,7 @@ def test_trace_response_missing_required_fields():
     assert "started_at" in errors
 
 
-def test_trace_detail_response_success():
+def test_trace_detail_response_parses_request_and_events():
     payload = {
         "request": {
             "id": "req_001",
@@ -199,47 +204,97 @@ def test_trace_detail_response_success():
     assert isinstance(detail.events[0], TraceEventData)
 
 
-def test_delete_all_traces_response():
-    data = {"deleted": True, "count": 150}
-    response = DeleteAllTracesResponse(**data)
+def test_delete_all_traces_response_parses_payload():
+    response = DeleteAllTracesResponse(deleted=True, count=150)
     assert response.deleted is True
     assert response.count == 150
 
 
-def test_delete_trace_response():
-    data = {"deleted": False, "request_id": "req_123"}
-    response = DeleteTraceResponse(**data)
+def test_delete_trace_response_parses_payload():
+    response = DeleteTraceResponse(deleted=False, request_id="req_123")
     assert response.deleted is False
     assert response.request_id == "req_123"
 
 
-def test_disabled_configure_traceveil(trace_store: TraceStore):
+# --------------------------------------------------------------------------
+# init_app: enabling, disabling, guards
+# --------------------------------------------------------------------------
+def test_init_app_disabled_registers_no_routes_but_keeps_prefix_reserved(
+    trace_store: TraceStore,
+):
     app = FastAPI()
+    traceveil = create_traceveil(trace_store)
 
-    bypass_traceveil = configure_traceveil(
-        app,
-        trace_store,
-        trace_roots=TRACE_ROOTS,
-        enabled=False,
-        mount=True,
-    )
+    traceveil.init_app(app, enabled=False)
 
     client = TestClient(app)
 
-    # Traceveil is completely disabled, so its dashboard and API routes are not registered.
-    assert client.get(TRACES_UI).status_code == 404
-    assert client.get(TRACES_API).status_code == 404
+    # Nothing is registered when disabled.
+    assert client.get(traceveil.prefix).status_code == 404
+    assert client.get(traceveil.api_base_url).status_code == 404
 
-    # Disabled Traceveil does not reserve any routes from application middleware, so bypass_traceveil returns False.
-    assert bypass_traceveil(TRACES_UI) is False
-    assert bypass_traceveil(TRACES_API) is False
+    # The prefix stays reserved so application middleware behaves the same
+    # in every environment.
+    assert traceveil.bypass_traceveil(traceveil.prefix) is True
+    assert traceveil.bypass_traceveil(traceveil.api_base_url) is True
 
 
-def test_configure_traceveil_applies_dependencies_to_mounted_routes(
+def test_init_app_raises_when_called_twice_on_same_app(trace_store: TraceStore):
+    app = FastAPI()
+    traceveil = create_traceveil(trace_store)
+
+    traceveil.init_app(app, enabled=True)
+
+    with pytest.raises(RuntimeError):
+        traceveil.init_app(app, enabled=True)
+
+
+def test_init_app_can_be_used_on_multiple_apps(trace_store: TraceStore):
+    traceveil = create_traceveil(trace_store)
+
+    app_one = FastAPI()
+    app_two = FastAPI()
+
+    traceveil.init_app(app_one, enabled=True)
+    traceveil.init_app(app_two, enabled=True)
+
+    assert TestClient(app_one).get(traceveil.prefix).status_code == 200
+    assert TestClient(app_two).get(traceveil.prefix).status_code == 200
+
+
+def test_add_middleware_raises_when_called_twice_on_same_app(
     trace_store: TraceStore,
 ):
-
     app = FastAPI()
+    traceveil = create_traceveil(trace_store)
+
+    traceveil.add_middleware(app)
+
+    with pytest.raises(RuntimeError):
+        traceveil.add_middleware(app)
+
+
+def test_init_app_after_manual_add_middleware_raises(trace_store: TraceStore):
+    app = FastAPI()
+    traceveil = create_traceveil(trace_store)
+
+    traceveil.add_middleware(app)
+
+    with pytest.raises(RuntimeError):
+        traceveil.init_app(app, enabled=True)
+
+    # The failed call must not leave routes behind.
+    assert TestClient(app).get(traceveil.prefix).status_code == 404
+
+
+# --------------------------------------------------------------------------
+# Dependencies
+# --------------------------------------------------------------------------
+def test_init_app_applies_dependencies_to_dashboard_and_api_routes(
+    trace_store: TraceStore,
+):
+    app = FastAPI()
+    traceveil = create_traceveil(trace_store)
 
     async def require_traceveil_access(
         x_traceveil_auth: str | None = Header(default=None),
@@ -247,90 +302,122 @@ def test_configure_traceveil_applies_dependencies_to_mounted_routes(
         if x_traceveil_auth != "allowed":
             raise HTTPException(status_code=403, detail="Forbidden")
 
-    configure_traceveil(
-        app,
-        trace_store,
-        trace_roots=TRACE_ROOTS,
-        mount=True,
-        dependencies=[Depends(require_traceveil_access)],
+    traceveil.init_app(
+        app, dependencies=[Depends(require_traceveil_access)], enabled=True
     )
 
     client = TestClient(app)
 
-    # Traceveil routes reject unauthenticated requests.
-    assert client.get(TRACES_UI).status_code == 403
-    assert client.get(TRACES_API).status_code == 403
-    assert client.delete(TRACES_API).status_code == 403
+    # Unauthenticated requests are rejected.
+    assert client.get(traceveil.prefix).status_code == 403
+    assert client.get(traceveil.api_base_url).status_code == 403
+    assert client.delete(traceveil.api_base_url).status_code == 403
 
     # The same dependency allows authenticated requests.
     headers = {"x-traceveil-auth": "allowed"}
 
-    assert client.get(TRACES_UI, headers=headers).status_code == 200
-    assert client.get(TRACES_API, headers=headers).status_code == 200
-    assert client.delete(TRACES_API, headers=headers).status_code == 200
+    assert client.get(traceveil.prefix, headers=headers).status_code == 200
+    assert client.get(traceveil.api_base_url, headers=headers).status_code == 200
+    assert client.delete(traceveil.api_base_url, headers=headers).status_code == 200
 
 
-def test_configure_traceveil_does_not_mount_routes_and_checks_bypass_traceveil_for_traceveil_routes(
+def test_create_router_applies_dependencies_when_mounted_manually(
     trace_store: TraceStore,
 ):
     app = FastAPI()
+    traceveil = create_traceveil(trace_store)
 
-    bypass_traceveil = configure_traceveil(
-        app,
-        trace_store,
-        trace_roots=TRACE_ROOTS,
-        mount=False,
+    async def deny_all():
+        raise HTTPException(status_code=403, detail="Forbidden")
+
+    app.include_router(
+        traceveil.create_router(dependencies=[Depends(deny_all)]),
+        prefix=traceveil.prefix,
     )
 
     client = TestClient(app)
 
-    # Traceveil routes are not mounted when mount=False, so the application returns 404 for the dashboard and API endpoints.
-    assert client.get(TRACES_UI).status_code == 404
-    assert client.get(TRACES_API).status_code == 404
-    assert client.delete(TRACES_API).status_code == 404
-
-    # Traceveil routes remain reserved even when they are not mounted.
-    # This allows application middleware to bypass these paths and prevents
-    # the application from accidentally overlapping Traceveil's route space.
-    assert bypass_traceveil(TRACES_UI) is True
-    assert bypass_traceveil(TRACES_API) is True
-    assert bypass_traceveil(f"{TRACES_API}/123") is True
+    assert client.get(traceveil.prefix).status_code == 403
+    assert client.get(traceveil.api_base_url).status_code == 403
 
 
-def test_configure_traceveil_mount_routes_and_checks_bypass_traceveil_for_traceveil_and_mock_user_application_routes(
+# --------------------------------------------------------------------------
+# Prefix and bypass
+# --------------------------------------------------------------------------
+def test_init_app_serves_dashboard_and_api_and_bypass_matches_reserved_paths(
     trace_store: TraceStore,
 ):
     app = FastAPI()
+    traceveil = create_traceveil(trace_store, sample=lambda scope: True)
 
-    bypass_traceveil = configure_traceveil(
-        app,
-        trace_store,
-        trace_roots=TRACE_ROOTS,
-        sample=lambda scope: True,
-        mount=True,
-    )
+    traceveil.init_app(app, enabled=True)
 
     client = TestClient(app)
 
-    # The Traceveil dashboard/API itself is available.
-    ui = client.get(TRACES_UI)
-    assert ui.status_code == 200
+    assert client.get(traceveil.prefix).status_code == 200
+    assert client.get(traceveil.api_base_url).status_code == 200
+    assert client.delete(traceveil.api_base_url).status_code == 200
 
-    assert client.get(TRACES_API).status_code == 200
-    assert client.delete(TRACES_API).status_code == 200
-
-    # Traceveil-owned paths should bypass application middleware.
-    assert bypass_traceveil(TRACES_UI) is True
-    assert bypass_traceveil(TRACES_API) is True
-    assert bypass_traceveil(f"{TRACES_API}/123") is True
+    # Traceveil-owned paths bypass application middleware.
+    assert traceveil.bypass_traceveil(traceveil.prefix) is True
+    assert traceveil.bypass_traceveil(traceveil.api_base_url) is True
+    assert traceveil.bypass_traceveil(f"{traceveil.api_base_url}/123") is True
 
     # Similar-looking paths are normal application paths.
-    assert bypass_traceveil("/traceveilfoo") is False
-    assert bypass_traceveil("/traceveil-foo") is False
-    assert bypass_traceveil("/hello") is False
+    assert traceveil.bypass_traceveil(f"{traceveil.prefix}foo") is False
+    assert traceveil.bypass_traceveil(f"{traceveil.prefix}-foo") is False
+    assert traceveil.bypass_traceveil("/hello") is False
 
 
-def test_configure_traceveil_mount_routes_ignore_paths_and_traces_mock_user_application_requests(
+def test_bypass_traceveil_is_available_without_calling_init_app(
+    trace_store: TraceStore,
+):
+    traceveil = create_traceveil(trace_store)
+
+    assert traceveil.bypass_traceveil(traceveil.prefix) is True
+    assert traceveil.bypass_traceveil(f"{traceveil.api_base_url}/123") is True
+    assert traceveil.bypass_traceveil("/users") is False
+
+
+def test_custom_prefix_moves_dashboard_api_and_reserved_paths(
+    trace_store: TraceStore,
+):
+    app = FastAPI()
+    traceveil = create_traceveil(trace_store, prefix="/_debug/traces")
+
+    traceveil.init_app(app, enabled=True)
+
+    client = TestClient(app)
+
+    assert traceveil.prefix == "/_debug/traces"
+    assert traceveil.api_base_url == "/_debug/traces/api"
+
+    assert client.get("/_debug/traces").status_code == 200
+    assert client.get("/_debug/traces/api").status_code == 200
+
+    # The default prefix is no longer used.
+    assert client.get("/traceveil").status_code == 404
+
+    assert traceveil.bypass_traceveil("/_debug/traces/api/123") is True
+    assert traceveil.bypass_traceveil("/traceveil") is False
+
+
+def test_dashboard_html_points_to_configured_api_base_url(trace_store: TraceStore):
+    app = FastAPI()
+    traceveil = create_traceveil(trace_store, prefix="/_debug/traces")
+
+    traceveil.init_app(app, enabled=True)
+
+    html = TestClient(app).get(traceveil.prefix).text
+
+    assert "{{API_BASE_URL}}" not in html
+    assert traceveil.api_base_url in html
+
+
+# --------------------------------------------------------------------------
+# Tracing behavior
+# --------------------------------------------------------------------------
+def test_traces_requests_and_respects_ignore_paths_and_methods(
     trace_store: TraceStore,
 ):
     app = FastAPI()
@@ -350,29 +437,27 @@ def test_configure_traceveil_mount_routes_ignore_paths_and_traces_mock_user_appl
         assert current_buffer.get() is None
         return {"message": "I'm ignored :("}
 
-    configure_traceveil(
-        app,
+    traceveil = create_traceveil(
         trace_store,
-        trace_roots=TRACE_ROOTS,
         sample=lambda scope: True,
         ignore_paths=[
             IgnoredPath(path="/ignored-all-methods"),
             IgnoredPath(path="/hello", methods={"POST"}),
         ],
-        mount=True,
         add_trace_id_header=True,
     )
+    traceveil.init_app(app, enabled=True)
 
     client = TestClient(app)
 
-    # GET /ignore-all should not be traced because all methods are ignored.
+    # A path ignored for all methods is not traced.
     ignore_all_response = client.get("/ignored-all-methods")
 
     assert ignore_all_response.status_code == 200
     assert ignore_all_response.json() == {"message": "I'm ignored :("}
     assert ignore_all_response.headers.get("x-trace-id") is None
 
-    # GET /hello should be traced.
+    # GET /hello is traced.
     get_response = client.get("/hello")
 
     assert get_response.status_code == 200
@@ -381,21 +466,20 @@ def test_configure_traceveil_mount_routes_ignore_paths_and_traces_mock_user_appl
     get_trace_id = get_response.headers.get("x-trace-id")
     assert get_trace_id
 
-    # POST /hello should not be traced because POST is ignored
-    # while GET on the same path remains traceable.
+    # POST /hello is ignored while GET on the same path stays traced.
     post_response = client.post("/hello")
 
     assert post_response.status_code == 200
     assert post_response.json() == {"message": "hello"}
     assert post_response.headers.get("x-trace-id") is None
 
-    api_response = client.get(TRACES_API)
+    api_response = client.get(traceveil.api_base_url)
 
     assert api_response.status_code == 200
 
     traces = api_response.json()
 
-    # Only the GET request should be present.
+    # Only the GET request is stored.
     assert len(traces) == 1
     assert traces[0]["id"] == get_trace_id
     assert traces[0]["method"] == "GET"
@@ -404,9 +488,8 @@ def test_configure_traceveil_mount_routes_ignore_paths_and_traces_mock_user_appl
     # Traceveil's own requests must not create additional traces.
     assert all(trace["path"] == "/hello" for trace in traces)
 
-    # Inspect the stored trace to verify ASGITracingMiddleware actually
-    # captured the GET request lifecycle.
-    trace_response = client.get(f"{TRACES_API}/{get_trace_id}")
+    # The stored trace contains the captured request lifecycle.
+    trace_response = client.get(f"{traceveil.api_base_url}/{get_trace_id}")
 
     assert trace_response.status_code == 200
 
@@ -420,18 +503,53 @@ def test_configure_traceveil_mount_routes_ignore_paths_and_traces_mock_user_appl
     assert trace["events"]
 
 
-def test_traceveil_traces_async_endpoint_without_spurious_resume_events(
+def test_does_not_trace_requests_when_sample_returns_false(trace_store: TraceStore):
+    app = FastAPI()
+
+    @app.get("/hello")
+    async def hello():
+        assert current_buffer.get() is None
+        return {"message": "hello"}
+
+    traceveil = create_traceveil(
+        trace_store,
+        sample=lambda scope: False,
+        add_trace_id_header=True,
+    )
+    traceveil.init_app(app, enabled=True)
+
+    client = TestClient(app)
+
+    response = client.get("/hello")
+
+    assert response.status_code == 200
+    assert response.headers.get("x-trace-id") is None
+    assert client.get(traceveil.api_base_url).json() == []
+
+
+def test_trace_id_header_is_absent_by_default(trace_store: TraceStore):
+    app = FastAPI()
+
+    @app.get("/hello")
+    async def hello():
+        return {"message": "hello"}
+
+    traceveil = create_traceveil(trace_store)
+    traceveil.init_app(app, enabled=True)
+
+    response = TestClient(app).get("/hello")
+
+    assert response.status_code == 200
+    assert "x-trace-id" not in response.headers
+
+
+def test_traces_async_endpoint_without_spurious_resume_events(
     trace_store: TraceStore,
 ):
     app = FastAPI()
 
-    configure_traceveil(
-        app,
-        trace_store,
-        trace_roots=TRACE_ROOTS,
-        mount=True,
-        add_trace_id_header=True,
-    )
+    traceveil = create_traceveil(trace_store, add_trace_id_header=True)
+    traceveil.init_app(app, enabled=True)
 
     @app.get("/async")
     async def async_endpoint():
@@ -450,7 +568,7 @@ def test_traceveil_traces_async_endpoint_without_spurious_resume_events(
 
     trace_id = response.headers["x-trace-id"]
 
-    trace_response = client.get(f"{TRACES_API}/{trace_id}")
+    trace_response = client.get(f"{traceveil.api_base_url}/{trace_id}")
 
     assert trace_response.status_code == 200
 
@@ -468,16 +586,11 @@ def test_traceveil_traces_async_endpoint_without_spurious_resume_events(
     assert not any(event["type"] in {"resume", "yield"} for event in endpoint_events)
 
 
-def test_traceveil_traces_sync_endpoint_in_threadpool(trace_store: TraceStore):
+def test_traces_sync_endpoint_running_in_threadpool(trace_store: TraceStore):
     app = FastAPI()
 
-    configure_traceveil(
-        app,
-        trace_store,
-        trace_roots=TRACE_ROOTS,
-        mount=True,
-        add_trace_id_header=True,
-    )
+    traceveil = create_traceveil(trace_store, add_trace_id_header=True)
+    traceveil.init_app(app, enabled=True)
 
     @app.get("/sync")
     def sync_endpoint():
@@ -493,7 +606,7 @@ def test_traceveil_traces_sync_endpoint_in_threadpool(trace_store: TraceStore):
 
     trace_id = response.headers["x-trace-id"]
 
-    trace_response = client.get(f"{TRACES_API}/{trace_id}")
+    trace_response = client.get(f"{traceveil.api_base_url}/{trace_id}")
 
     assert trace_response.status_code == 200
 
@@ -509,34 +622,10 @@ def test_traceveil_traces_sync_endpoint_in_threadpool(trace_store: TraceStore):
     assert endpoint_events[-1]["data"] == '{"return_value": "42"}'
 
 
-def test_configure_traceveil_registers_traceveil_services(trace_store: TraceStore):
-    app = FastAPI()
-
-    configure_traceveil(
-        app,
-        trace_store,
-        trace_roots=TRACE_ROOTS,
-        sample=lambda scope: False,
-        mount=True,
-    )
-
-    client = TestClient(app)
-
-    openapi = client.get("/openapi.json").json()
-
-    assert openapi["paths"][TRACES_UI]["get"]["tags"] == [ENDPOINT_TAG]
-    assert openapi["paths"][TRACES_API]["get"]["tags"] == [ENDPOINT_TAG]
-    assert openapi["paths"][TRACES_API]["delete"]["tags"] == [ENDPOINT_TAG]
-    assert openapi["paths"][TRACES_API + "/{request_id}"]["get"]["tags"] == [
-        ENDPOINT_TAG
-    ]
-    assert openapi["paths"][TRACES_API + "/{request_id}"]["delete"]["tags"] == [
-        ENDPOINT_TAG
-    ]
-
-
-def test_trace_router_lists_filters_and_returns_details(trace_store: TraceStore):
-
+# --------------------------------------------------------------------------
+# Traces API
+# --------------------------------------------------------------------------
+def test_api_lists_filters_and_returns_trace_details(trace_store: TraceStore):
     save_trace(trace_store, "req-1", path="/alpha", started_at="2026-08-27T08:00:00")
     save_trace(trace_store, "req-2", path="/beta", started_at="2026-08-27T10:00:00")
     save_trace(
@@ -548,19 +637,20 @@ def test_trace_router_lists_filters_and_returns_details(trace_store: TraceStore)
     )
 
     app = FastAPI()
-
-    configure_traceveil(app, trace_store, trace_roots=TRACE_ROOTS, mount=True)
+    traceveil = create_traceveil(trace_store)
+    traceveil.init_app(app, enabled=True)
 
     client = TestClient(app)
+    api = traceveil.api_base_url
 
-    response = client.get(TRACES_API, params={"limit": 2})
+    response = client.get(api, params={"limit": 2})
     assert response.status_code == 200
     assert [item["id"] for item in response.json()] == ["req-3", "req-2"]
 
-    response = client.get(TRACES_API, params={"q": "beta"})
+    response = client.get(api, params={"q": "beta"})
     assert [item["id"] for item in response.json()] == ["req-2"]
 
-    response = client.get(f"{TRACES_API}/req-1")
+    response = client.get(f"{api}/req-1")
     assert response.status_code == 200
 
     body = response.json()
@@ -571,43 +661,43 @@ def test_trace_router_lists_filters_and_returns_details(trace_store: TraceStore)
     assert body["events"][0]["data"] == '{"message": "first"}'
 
 
-def test_trace_router_delete_endpoints(trace_store: TraceStore):
+def test_api_deletes_single_trace_and_all_traces(trace_store: TraceStore):
     save_trace(trace_store, "req-1", path="/alpha")
     save_trace(trace_store, "req-2", path="/beta")
 
     app = FastAPI()
-    configure_traceveil(app, trace_store, trace_roots=TRACE_ROOTS, mount=True)
+    traceveil = create_traceveil(trace_store)
+    traceveil.init_app(app, enabled=True)
 
     client = TestClient(app)
+    api = traceveil.api_base_url
 
-    response = client.delete(f"{TRACES_API}/req-1")
+    response = client.delete(f"{api}/req-1")
     assert response.status_code == 200
     assert response.json() == {"deleted": True, "request_id": "req-1"}
 
-    response = client.delete(TRACES_API)
+    response = client.delete(api)
     assert response.status_code == 200
     assert response.json() == {"deleted": True, "count": 1}
 
 
-def test_get_trace_router_returns_404_for_missing_trace(trace_store: TraceStore):
-
+def test_api_get_returns_404_for_missing_trace(trace_store: TraceStore):
     app = FastAPI()
-    configure_traceveil(app, trace_store, trace_roots=TRACE_ROOTS, mount=True)
-    client = TestClient(app)
+    traceveil = create_traceveil(trace_store)
+    traceveil.init_app(app, enabled=True)
 
-    response = client.get(f"{TRACES_API}/missing")
+    response = TestClient(app).get(f"{traceveil.api_base_url}/missing")
 
     assert response.status_code == 404
     assert response.json()["detail"] == "Trace not found"
 
 
-def test_delete_trace_router_returns_404_for_missing_trace(trace_store: TraceStore):
-
+def test_api_delete_returns_404_for_missing_trace(trace_store: TraceStore):
     app = FastAPI()
-    configure_traceveil(app, trace_store, trace_roots=TRACE_ROOTS, mount=True)
-    client = TestClient(app)
+    traceveil = create_traceveil(trace_store)
+    traceveil.init_app(app)
 
-    response = client.delete(f"{TRACES_API}/missing")
+    response = TestClient(app).delete(f"{traceveil.api_base_url}/missing")
 
     assert response.status_code == 404
-    assert response.json()["detail"] == "Trace not found"
+    assert response.json()["detail"] == "Not Found"

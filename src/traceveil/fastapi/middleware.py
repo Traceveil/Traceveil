@@ -6,7 +6,7 @@ from collections.abc import Callable
 from datetime import datetime
 
 from fastapi.concurrency import run_in_threadpool
-from starlette.types import ASGIApp
+from starlette.types import ASGIApp, Scope
 
 from traceveil.context import RequestBuffer, current_buffer
 from traceveil.store import TraceStore
@@ -38,7 +38,7 @@ class ASGITracingMiddleware:
         tracer: RequestTracer,
         store: TraceStore,
         add_trace_id_header: bool,
-        sample: Callable[[dict], bool] = lambda scope: True,
+        sample: Callable[[Scope], bool] = lambda scope: True,
     ):
         """
         Initialize the tracing middleware.

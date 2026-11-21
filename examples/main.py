@@ -11,7 +11,7 @@ from fastapi import FastAPI, HTTPException
 from middlewares import RateLimitMiddleware
 
 from traceveil import TraceStore
-from traceveil.fastapi import IgnoredPath, configure_traceveil
+from traceveil.fastapi import FastAPITraceveil, IgnoredPath
 
 # Ensure traceveil is importable even when the package isn't installed
 _src = str(Path(__file__).resolve().parent.parent / "src")
@@ -28,10 +28,8 @@ store = TraceStore(
     database_url=settings.database_url,
 )
 
-is_traceveil_path = configure_traceveil(
-    app,
+tv_app = FastAPITraceveil(
     store,
-    mount=True,
     ignore_paths=[
         IgnoredPath(path=app.docs_url),
         IgnoredPath(path=app.openapi_url),
@@ -42,9 +40,13 @@ is_traceveil_path = configure_traceveil(
     trace_roots=(os.path.dirname(__file__),),
 )
 
+tv_app.init_app(app, enabled=True)
+
 app.add_middleware(
     RateLimitMiddleware,
-    skip_paths=[is_traceveil_path],
+    skip_paths=[
+        tv_app.bypass_traceveil
+    ],  # Don't enforce this middleware on traceveil app
 )
 
 USERS = {1: {"name": "Ada", "member": True}, 2: {"name": "Grace", "member": False}}
