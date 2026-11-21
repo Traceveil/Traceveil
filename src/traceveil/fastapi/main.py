@@ -195,7 +195,7 @@ class FastAPITraceveil:
 
         # Fail before modifying the app, so a failed call leaves no routes behind.
         if app in self._middleware_apps:
-            raise RuntimeError("Traceveil is already initialized on this app.")
+            raise RuntimeError("Traceveil middleware is already added to this app.")
 
         if app in self._initialized_apps:
             raise RuntimeError("Traceveil is already initialized on this app.")
