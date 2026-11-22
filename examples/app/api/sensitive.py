@@ -38,8 +38,8 @@ async def pydantic_login(request: LoginRequest):
     return LoginResponse(
         username=username,
         cookies=Tokens(
-            access_token=_SECRET_STR,
-            refresh_token=_SECRET_STR,
+            access_token=_SECRET_STR,  # type: ignore
+            refresh_token=_SECRET_STR,  # type: ignore
         ),
     )
 

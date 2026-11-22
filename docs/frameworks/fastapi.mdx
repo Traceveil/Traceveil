@@ -122,23 +122,55 @@ traceveil.init_app(
 </ParamField>
 
 <ParamField path="sample" type="Callable[[Scope], bool]" default="lambda scope: True">
-    A function that determines whether an incoming request should be traced.
+    A function that decides whether an incoming request should be traced.
 
-    <Accordion title="Request Sampling Function" icon="route">
-        The `sample` function receives the ASGI scope for each incoming request and returns `True` to trace the request or `False` to skip tracing.
+    The function receives the ASGI `scope` and returns `True` to trace or `False` to skip. It runs after `ignore_paths` and Traceveil's own reserved routes have been excluded.
 
-        For example, to trace only requests to `/users`:
+    <Tip>
+        **Recommended pattern: trace HTTP requests only.**
 
         ```python
-        def sample(scope):
-            return scope.get("path") == "/users"
+        FastAPITraceveil(
+            store,
+            trace_roots=[os.path.dirname(__file__)],
+            sample=lambda scope: scope["type"] == "http",
+        )
+        ```
+
+        ASGI servers also send `websocket` and `lifespan` scopes. Restricting `sample` to `"http"` keeps traces focused on request handlers and avoids recording startup, shutdown and connection events.
+    </Tip>
+
+    <Accordion title="More sampling patterns" icon="route">
+        Combine the scope type with any other condition:
+
+        ```python
+        # Only trace one area of the app
+        sample=lambda scope: scope["type"] == "http"
+        and scope["path"].startswith("/api/")
+
+        # Only trace write requests
+        sample=lambda scope: scope["type"] == "http"
+        and scope["method"] in {"POST", "PUT", "PATCH", "DELETE"}
+
+        # Trace roughly 10% of requests
+        import random
+
+        sample=lambda scope: scope["type"] == "http" and random.random() < 0.1
+
+        # Trace only when a debug header is sent
+        sample=lambda scope: scope["type"] == "http" and any(
+            name == b"x-debug-trace" for name, _ in scope["headers"]
+        )
         ```
 
         <Info>
-            Use request sampling when tracing every request is unnecessary. Sampling can help reduce the runtime overhead and amount of trace data collected.
+            Sampling reduces runtime overhead and the amount of trace data stored. For high-traffic services, prefer a percentage or an opt-in header over tracing every request.
         </Info>
-    </Accordion>
 
+        <Note>
+            Use `scope["type"]` only for ASGI scopes. Keys such as `path`, `method` and `headers` exist on `http` and `websocket` scopes but not on `lifespan`, so keep the type check first, because `and` stops there.
+        </Note>
+    </Accordion>
 </ParamField>
 
 <ParamField path="ignore_paths" type="list[IgnoredPath]" default="None">

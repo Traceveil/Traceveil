@@ -1,6 +1,6 @@
 from functools import lru_cache
 
-from pydantic import Field
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -11,8 +11,27 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    database_url: str = Field(alias="DATABASE_URL", default="sqlite:///traceveil.db")
-    trace_encryption_key: str = Field(alias="TRACE_ENCRYPTION_KEY")
+    DATABASE_URL: str = Field(alias="DATABASE_URL")
+    TRACE_ENCRYPTION_KEY: str = Field(alias="TRACE_ENCRYPTION_KEY")
+
+    TRACEVEIL_ENABLED: bool = Field(alias="TRACEVEIL_ENABLED")
+    TRACEVEIL_DASHBOARD_USERNAME: str | None = Field(
+        alias="TRACEVEIL_DASHBOARD_USERNAME", default=None
+    )
+    TRACEVEIL_DASHBOARD_PASSWORD: SecretStr | None = Field(
+        alias="TRACEVEIL_DASHBOARD_PASSWORD", default=None
+    )
+
+    @model_validator(mode="after")
+    def _require_dashboard_credentials(self) -> Settings:
+        if self.TRACEVEIL_ENABLED and not (
+            self.TRACEVEIL_DASHBOARD_USERNAME and self.TRACEVEIL_DASHBOARD_PASSWORD
+        ):
+            raise ValueError(
+                "TRACEVEIL_DASHBOARD_USERNAME and TRACEVEIL_DASHBOARD_PASSWORD "
+                "are required when TRACEVEIL_ENABLED is true."
+            )
+        return self
 
 
 @lru_cache
