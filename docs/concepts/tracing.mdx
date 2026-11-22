@@ -1,3 +1,7 @@
+---
+title: Tracing
+description: What a Traceveil trace contains, how a request is traced from start to finish, and how to control what is captured.
+---
 Traceveil records the execution of an individual request.
 
 When tracing is enabled, Traceveil follows application execution and collects events associated with the request.
@@ -19,6 +23,8 @@ A trace can include:
 * Local and global values
 * Timing information
 
+Traceveil traces both `async def` and regular `def` endpoints.
+
 ## Request lifecycle
 
 A simplified Traceveil request lifecycle looks like this:
@@ -27,9 +33,14 @@ A simplified Traceveil request lifecycle looks like this:
 HTTP request
      │
      ▼
+Excluded? (Traceveil routes, ignore_paths)
+     │
+     ├── Yes ──► Application (not traced)
+     │
+     ▼
 Sampling
      │
-     ├── Not selected ──► Application
+     ├── Not selected ──► Application (not traced)
      │
      ▼
 Request tracing
@@ -44,8 +55,44 @@ Application execution
      └── Exception events
      │
      ▼
-Trace storage
+Redaction
+     │
+     ▼
+Encryption and storage
      │
      ▼
 Traceveil dashboard
 ```
+
+## What is not traced
+
+Traceveil does not trace:
+
+* Traceveil's own dashboard and API routes
+* Paths and methods listed in `ignore_paths`
+* Requests for which `sample` returns `False`
+* Non-HTTP connections, when you restrict `sample` to HTTP requests
+
+<Tip>
+     Restrict tracing to HTTP requests with `sample=lambda scope: scope["type"] == "http"`. See the [sample parameter](/frameworks/fastapi#param-sample).
+</Tip>
+
+## Controlling what is captured
+
+| Option            | Effect                                                                                                      |
+| ----------------- | ----------------------------------------------------------------------------------------------------------- |
+| `capture_lines`   | Record each executed source line. Turn it off to reduce overhead and storage.                               |
+| `capture_globals` | Record global values that the traced code uses. Off by default, because globals can contain sensitive data. |
+| `max_events`      | Limit the number of events recorded per request.                                                            |
+| `sample`          | Decide per request whether to trace.                                                                        |
+| `ignore_paths`    | Exclude specific paths, optionally for specific methods.                                                    |
+
+## Truncated traces
+
+When a request reaches `max_events`, Traceveil stops collecting further events and marks the trace as **truncated**. The dashboard shows a banner on truncated traces.
+
+Because collection stops at the limit, later events, which often include the final return or an exception, may be missing. If you see a truncated trace, raise `max_events` or turn off `capture_lines`.
+
+## Finding a trace
+
+When `add_trace_id_header=True`, traced responses include an `x-trace-id` header. Use that ID to open the trace in the dashboard (`/traceveil#<trace-id>`) or to fetch it from the [Trace API](/api-reference/trace-api).

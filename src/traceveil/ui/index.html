@@ -789,8 +789,7 @@
       <section id="listView">
          <div id="count" class="count"></div>
          <div class="list-head" id="listHead">
-            <span>Status</span><span>Method</span><span>Path</span><span>Started</span><span>Duration</span>
-         </div>
+            <span>Status</span><span>Method</span><span>Path</span><span>Started</span><span>Duration</span></div>
          <div id="list">
             <div class="msg">Loading traces…</div>
          </div>
@@ -977,6 +976,14 @@
             const root = { children: [] }, stack = [root];
             for (const raw of [...events].sort((a, b) => a.seq - b.seq)) {
                const node = { ...raw, type: String(raw.type || "").trim().toLowerCase(), data: parseJson(raw.data), children: [] };
+               if (node.type !== "call") {
+                  // A frame unwound by an exception never emits a "return" event, so it
+                  // would stay open and swallow later events from its caller. Close any
+                  // frames above the nearest open frame that belongs to this event's function.
+                  let i = stack.length - 1;
+                  while (i > 0 && !(stack[i].func === node.func && stack[i].file === node.file)) i--;
+                  if (i > 0) stack.length = i + 1;
+               }
                stack[stack.length - 1].children.push(node);
                if (node.type === "call") stack.push(node);
                else if (node.type === "return" && stack.length > 1) stack.pop();

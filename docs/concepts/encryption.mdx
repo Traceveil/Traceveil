@@ -54,6 +54,7 @@ You need to configure a **Fernet encryption key** before enabling Traceveil in d
 
     </Step>
 </Steps>
+
 <AccordionGroup>
 
     <Accordion title="Why is an encryption key required?">
@@ -70,6 +71,14 @@ You need to configure a **Fernet encryption key** before enabling Traceveil in d
 
     </Accordion>
 
+    <Accordion title="What happens if I change the key?">
+
+        Traces are decrypted with the key that is configured when they are read. Traces written with a previous key can no longer be read after the key changes.
+
+        If you rotate the key during development, delete the old traces (the dashboard's **Delete all** button, or the database file) and start fresh.
+
+    </Accordion>
+
 </AccordionGroup>
 
 <Callout icon="key" color="#FFC107" iconType="regular">
@@ -81,6 +90,16 @@ You need to configure a **Fernet encryption key** before enabling Traceveil in d
 Traceveil encrypts captured trace data before it is written to the database.
 
 This includes sensitive request and execution data such as captured query strings, exceptions, and event data.
+
+## What encryption does not protect
+
+Encryption protects trace data **at rest**: someone who copies the database file cannot read it without the key.
+
+It does not protect against anyone who can use the running application. Traceveil decrypts traces to show them in the dashboard and API, so whoever can open those routes can read the traces.
+
+<Warning>
+    Always protect the dashboard and API with authentication, and keep Traceveil disabled in production unless you need it there. See [Protect the dashboard](/frameworks/fastapi#param-dependencies).
+</Warning>
 
 ## Protect the encryption key
 
@@ -103,4 +122,4 @@ Encrypted trace data
 
 ## Database support
 
-Traceveil currently supports local database storage through SQLAlchemy.
+Traceveil stores traces through SQLAlchemy. You choose the database by passing its URL to `TraceStore`: SQLite, PostgreSQL, or a Supabase database URI. Trace data is encrypted before it is written, whichever database you use. See [Create the `TraceStore` instance](/frameworks/fastapi#create-the-tracestore-instance).

@@ -1,4 +1,7 @@
-# Use cases
+---
+title: Use cases
+description: Where request-level execution tracing helps during development, from reproducing errors to reviewing unfamiliar code.
+---
 
 Traceveil helps developers understand what happened inside a web request without manually adding print statements or stepping through every line in a debugger.
 
@@ -68,9 +71,15 @@ The captured trace shows not only the final response, but also how the applicati
 
 ## Local development and privacy-sensitive debugging
 
-Traceveil is designed for development environments where detailed execution data is useful but should remain under local control.
+Traceveil is designed for development environments where detailed execution data is useful but should stay under your control.
 
-Its local SQLite storage, optional encryption, redaction support, ignored paths, and sampling controls help developers capture detailed traces without exposing them to an external service by default.
+* **Local storage:** traces are stored in your own database and encrypted at rest. Nothing is sent to an external service.
+* **Capture controls:** use `ignore_paths`, `sample` and `capture_globals` to decide what is recorded.
+* **Protected dashboard:** require authentication with `dependencies`, and enable Traceveil per environment with `enabled`. See [Protect the dashboard](/frameworks/fastapi#protect-the-dashboard).
+
+<Warning>
+    Traces can contain request data and local variables. Keep Traceveil disabled in production unless you have reviewed what it captures.
+</Warning>
 
 ## What Traceveil is not
 
