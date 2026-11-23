@@ -62,7 +62,7 @@
     "primary": {
       "type": "button",
       "label": "Quickstart",
-      "href": "/quickstart"
+      "href": "/frameworks/fastapi"
     }
   },
   "contextual": {
