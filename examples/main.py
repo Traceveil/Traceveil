@@ -77,7 +77,7 @@ def require_dashboard_auth(
 # Must be registered before init_app. Uses bypass_traceveil to exclude
 # Traceveil's internal routes from rate limiting.
 # Docs: https://traceveil.mintlify.site/frameworks/fastapi#middleware
-app.add_middleware(RateLimitMiddleware, skip_paths=[tv.bypass_traceveil])
+app.add_middleware(RateLimitMiddleware, skip_paths=tv.bypass_traceveil)
 
 tv.init_app(
     app,
