@@ -6,9 +6,10 @@ from collections.abc import Callable
 from datetime import datetime
 
 from fastapi.concurrency import run_in_threadpool
-from starlette.types import ASGIApp, Scope
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from traceveil.context import RequestBuffer, current_buffer
+from traceveil.logger import logger
 from traceveil.store import TraceStore
 from traceveil.tracer import RequestTracer
 
@@ -38,7 +39,7 @@ class ASGITracingMiddleware:
         tracer: RequestTracer,
         store: TraceStore,
         add_trace_id_header: bool,
-        sample: Callable[[Scope], bool] = lambda scope: True,
+        sample: Callable[[Scope], bool] = lambda _: True,
     ):
         """
         Initialize the tracing middleware.
@@ -58,9 +59,17 @@ class ASGITracingMiddleware:
         self.sample = sample
         self.add_trace_id_header = add_trace_id_header
 
-    async def __call__(self, scope, receive, send):
+    def _should_trace(self, scope: Scope) -> bool:
+        """Call the user's sample callback. A failing callback must not fail the request."""
+        try:
+            return self.sample(scope)
+        except Exception:  # noqa: BLE001
+            logger.exception("Traceveil sample callback failed; request not traced")
+            return False
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send):
         """Trace an HTTP request and persist its execution data."""
-        if scope["type"] != "http" or not self.sample(scope):
+        if scope["type"] != "http" or not self._should_trace(scope):
             await self.app(scope, receive, send)
             return
 
@@ -120,5 +129,7 @@ class ASGITracingMiddleware:
                 "status_code": status_holder["code"],
                 "exception": exc_repr,
             }
-
-            await run_in_threadpool(self.store.save, meta, buf)
+            try:
+                await run_in_threadpool(self.store.save, meta, buf)
+            except Exception:  # noqa: BLE001
+                logger.exception("Traceveil failed to save trace %s", request_id)

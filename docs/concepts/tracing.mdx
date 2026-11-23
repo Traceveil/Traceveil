@@ -71,11 +71,7 @@ Traceveil does not trace:
 * Traceveil's own dashboard and API routes
 * Paths and methods listed in `ignore_paths`
 * Requests for which `sample` returns `False`
-* Non-HTTP connections, when you restrict `sample` to HTTP requests
-
-<Tip>
-     Restrict tracing to HTTP requests with `sample=lambda scope: scope["type"] == "http"`. See the [sample parameter](/frameworks/fastapi#param-sample).
-</Tip>
+* Non-HTTP connections. WebSocket connections and application startup and shutdown events are never traced.
 
 ## Controlling what is captured
 

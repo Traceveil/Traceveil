@@ -2,6 +2,7 @@
 title: Comparison
 description: How Traceveil differs from OpenTelemetry, hosted observability platforms, profilers, and Python debugging tools.
 ---
+
 # Traceveil compared with existing tools
 
 Traceveil sits between application observability, Python execution tracing, and debugging. It is designed for local development and captures what happened inside a specific web request, not only whether the request was slow or which service handled it.
@@ -52,7 +53,7 @@ Traceveil is installed at the web application boundary:
 - FastAPI integration, for both `async def` and regular `def` endpoints
 - Request-aware trace lifecycle
 - Configurable ignored paths
-- Sampling controls for limiting captured requests, including tracing HTTP requests only
+- Sampling controls for limiting captured requests
 - A protected dashboard and API for inspecting traces
 
 <Note>
@@ -71,7 +72,7 @@ Traceveil is installed at the web application boundary:
 ## Trade-offs to know
 
 - **Development focus.** Line-level capture adds overhead and traces can contain application data. Keep Traceveil disabled in production unless you have reviewed what it captures.
-- **Web requests only.** Traceveil traces web requests. It does not trace background jobs and command-line scripts.
+- **HTTP requests only.** Traceveil traces web requests. It does not trace background jobs, command-line scripts, or other non-HTTP code.
 - **Redaction is a safety net.** It catches known secret names and common secret formats, not every possible secret. See [Redaction](/concepts/data-redaction).
 
 Traceveil is not intended to replace production observability platforms or full debuggers. Its purpose is to make the internal execution of a web request inspectable while keeping the captured data under the developer's control.

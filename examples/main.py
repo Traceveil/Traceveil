@@ -43,7 +43,6 @@ tv = FastAPITraceveil(
         # IgnoredPath(path="/checkout", methods={"POST"}),
     ],
     add_trace_id_header=True,  # every traced response carries x-trace-id
-    sample=lambda scope: scope["type"] == "http",
 )
 
 # Traces can contain sensitive data, so protect the dashboard and API.
@@ -74,16 +73,17 @@ def require_dashboard_auth(
         )
 
 
+# --- Your own middleware ---------------------------------------------------
+# Must be registered before init_app. Uses bypass_traceveil to exclude
+# Traceveil's internal routes from rate limiting.
+# Docs: https://traceveil.mintlify.site/frameworks/fastapi#middleware
+app.add_middleware(RateLimitMiddleware, skip_paths=[tv.bypass_traceveil])
+
 tv.init_app(
     app,
     enabled=settings.TRACEVEIL_ENABLED,
     dependencies=[Depends(require_dashboard_auth)],
 )
-
-# --- Your own middleware ---------------------------------------------------
-# Added after init_app, so it runs before Traceveil. It skips Traceveil's
-# own routes via bypass_traceveil.
-app.add_middleware(RateLimitMiddleware, skip_paths=[tv.bypass_traceveil])
 
 # --- Examples --------------------------------------------------------------
 app.include_router(basics_router)

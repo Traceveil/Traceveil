@@ -417,6 +417,25 @@ def test_dashboard_html_points_to_configured_api_base_url(trace_store: TraceStor
 # --------------------------------------------------------------------------
 # Tracing behavior
 # --------------------------------------------------------------------------
+def test_failing_sample_does_not_fail_the_request(trace_store: TraceStore):
+    app = FastAPI()
+
+    @app.get("/hello")
+    async def hello():
+        return {"ok": True}
+
+    def broken_sample(scope):
+        raise RuntimeError("boom")
+
+    tv = FastAPITraceveil(trace_store, trace_roots=TRACE_ROOTS, sample=broken_sample)
+    tv.init_app(app, enabled=True)
+
+    response = TestClient(app).get("/hello")
+
+    assert response.status_code == 200
+    assert TestClient(app).get(tv.api_base_url).json() == []  # not traced
+
+
 def test_traces_requests_and_respects_ignore_paths_and_methods(
     trace_store: TraceStore,
 ):
@@ -695,9 +714,9 @@ def test_api_get_returns_404_for_missing_trace(trace_store: TraceStore):
 def test_api_delete_returns_404_for_missing_trace(trace_store: TraceStore):
     app = FastAPI()
     traceveil = create_traceveil(trace_store)
-    traceveil.init_app(app)
+    traceveil.init_app(app, enabled=True)
 
     response = TestClient(app).delete(f"{traceveil.api_base_url}/missing")
 
     assert response.status_code == 404
-    assert response.json()["detail"] == "Not Found"
+    assert response.json()["detail"] == "Trace not found"
