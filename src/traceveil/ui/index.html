@@ -383,6 +383,12 @@
          color: var(--exc)
       }
 
+      .banner.imp {
+         background: rgba(95, 179, 179, .08);
+         border-color: rgba(95, 179, 179, .35);
+         color: var(--cyan)
+      }
+
       .banner.trunc {
          background: rgba(232, 163, 61, .08);
          border-color: rgba(232, 163, 61, .35);
@@ -685,6 +691,48 @@
          z-index: 40
       }
 
+      #exportModal {
+         z-index: 70
+      }
+
+      .x-note {
+         margin: 0 0 12px;
+         color: var(--muted);
+         font-size: 12.5px
+      }
+
+      .x-opt {
+         display: flex;
+         gap: 10px;
+         align-items: flex-start;
+         padding: 7px 0;
+         font-size: 13px;
+         cursor: pointer
+      }
+
+      .x-opt.off {
+         opacity: .5;
+         cursor: default
+      }
+
+      .x-opt input {
+         margin-top: 3px;
+         accent-color: var(--amber)
+      }
+
+      .x-opt small {
+         display: block;
+         color: var(--faint);
+         font-size: 11.5px
+      }
+
+      .x-actions {
+         display: flex;
+         justify-content: flex-end;
+         gap: 8px;
+         margin-top: 16px
+      }
+
       #modal {
          z-index: 60
       }
@@ -779,6 +827,9 @@
          <option value="500">500 traces</option>
       </select>
       <button id="refreshBtn">Refresh</button>
+      <button id="openFileBtn" type="button" title="Open a trace JSON file that someone shared with you">Open trace
+         file</button>
+      <input id="fileInput" type="file" accept=".json,application/json" class="hidden" aria-label="Open trace file" />
       <button id="deleteAllBtn" class="danger">Delete all</button>
       <button id="themeBtn" class="ghost" type="button"></button>
       <a class="bug" href="https://github.com/Traceveil/Traceveil/issues" target="_blank"
@@ -803,6 +854,21 @@
                aria-label="Close">Close</button>
          </div>
          <div id="detailView" class="m-body"></div>
+      </div>
+   </div>
+
+   <div id="exportModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="xTitle">
+      <div class="m-panel" style="width:min(520px,100%)">
+         <div class="m-head">
+            <div class="m-title"><b id="xTitle">Download trace</b></div><button id="xCancel" class="ghost"
+               type="button">Cancel</button>
+         </div>
+         <div class="m-body">
+            <p class="x-note">Choose what to include in the file. Known-sensitive values are already redacted, but
+               review the options before sharing.</p>
+            <div id="xOptions"></div>
+            <div class="x-actions"><button id="xDownload" type="button">Download JSON</button></div>
+         </div>
       </div>
    </div>
 
@@ -894,7 +960,7 @@
                row.type = "button";
                row.className = "row";
                row.innerHTML =
-                  '<span class="pill ' + pillClass(t.status_code, t.exception) + '">' + (t.status_code ?? "—") + "</span>" +
+                  '<span class="pill ' + pillClass(t.status_code, t.exception) + '">' + esc(t.status_code ?? "—") + "</span>" +
                   '<span class="method">' + esc(t.method) + "</span>" +
                   '<span class="path" title="' + esc(t.path) + '">' + esc(t.path) + (t.exception ? ' <span style="color:var(--red)" title="Unhandled exception">⚠</span>' : "") + "</span>" +
                   '<span class="when">' + esc(timeAgo(t.started_at)) + "</span>" +
@@ -931,20 +997,21 @@
          }
 
 
-         function renderDetail(data) {
+         function renderDetail(data, imported) {
             const r = data.request || {};
             const events = data.events || [];
             const view = $("detailView");
             view.innerHTML =
-               '<div class="d-title"><span class="method">' + esc(r.method) + '</span><span class="path">' + esc(r.path) + (r.query_string ? "?" + esc(r.query_string) : "") + '</span><span class="pill ' + pillClass(r.status_code, r.exception) + '">' + (r.status_code ?? "—") + "</span></div>" +
+               '<div class="d-title"><span class="method">' + esc(r.method) + '</span><span class="path">' + esc(r.path) + (r.query_string ? "?" + esc(r.query_string) : "") + '</span><span class="pill ' + pillClass(r.status_code, r.exception) + '">' + esc(r.status_code ?? "—") + "</span></div>" +
                '<div class="stats">' +
                stat("Started", fmtTime(r.started_at)) + stat("Duration", fmtMs(r.duration_ms)) + stat("Client", r.remote_addr || "–") +
                stat("Events", r.event_count ?? events.length) + stat("Trace ID", r.id) +
                "</div>" +
                (r.exception ? '<div class="banner exc">⚠ Unhandled exception: ' + esc(r.exception) + "</div>" : "") +
                (r.truncated ? '<div class="banner trunc">Trace truncated. This request hit the event limit.</div>' : "") +
+               (imported ? '<div class="banner imp">Opened from file: ' + esc(imported) + ". This view is read-only and the trace is not stored in this dashboard." + (data.export && Array.isArray(data.export.omitted) && data.export.omitted.length ? " Left out when exported: " + esc(data.export.omitted.map(String).join(", ")) + "." : "") + "</div>" : "") +
                '<div class="toolbar"><label class="toggle"><input type="checkbox" id="linesToggle"' + (state.showLines ? " checked" : "") + ' /> Show line-level events</label><div class="grow"></div>' +
-               '<button class="ghost" id="expandAll">Expand all</button><button class="ghost" id="collapseAll">Collapse all</button><button class="ghost danger" id="deleteOne">Delete trace</button></div>' +
+               '<button class="ghost" id="expandAll">Expand all</button><button class="ghost" id="collapseAll">Collapse all</button><button class="ghost" id="downloadOne" title="Download this trace as a JSON file">Download JSON</button>' + (imported ? "" : '<button class="ghost danger" id="deleteOne">Delete trace</button>') + '</div>' +
                '<div id="treeBox"></div>';
 
             const box = $("treeBox");
@@ -957,7 +1024,8 @@
             };
             $("expandAll").addEventListener("click", () => setAll(true));
             $("collapseAll").addEventListener("click", () => setAll(false));
-            $("deleteOne").addEventListener("click", () => deleteOne(r));
+            $("downloadOne").addEventListener("click", () => openExport(data));
+            if (!imported) $("deleteOne").addEventListener("click", () => deleteOne(r));
          }
 
          const stat = (label, value) => '<div class="stat">' + esc(label) + "<b>" + esc(value) + "</b></div>";
@@ -969,6 +1037,107 @@
             try { await api("/" + encodeURIComponent(r.id), "DELETE"); closeDetail(); loadList(); }
             catch (e) { alert("Unable to delete trace:\n" + e.message); }
             finally { state.deleting = false; }
+         }
+
+         /* ---------- export / import ---------- */
+         function downloadTrace(data) {
+            const id = String((data.request || {}).id || "trace").replace(/[^\w.-]+/g, "_");
+            const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = url; a.download = "traceveil-" + id + ".json";
+            document.body.appendChild(a); a.click(); a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+         }
+
+         /* export-options:start */
+         const EXPORT_OPTIONS = [
+            { key: "source", label: "Source code lines", hint: "Executed lines and branch conditions, as written", def: true },
+            { key: "locals", label: "Local variables", hint: "Variables inside each function", def: true },
+            { key: "args", label: "Function arguments", hint: "Values passed to each function", def: true },
+            { key: "return_value", label: "Return values", hint: "What each function returned", def: true },
+            { key: "globals", label: "Global variables", hint: "Global values the traced code used", def: false },
+            { key: "exc_value", label: "Exception messages", hint: "The message text, not the exception type", def: true },
+            { key: "query_string", label: "Query string", hint: "May contain tokens or personal data", def: false },
+            { key: "remote_addr", label: "Client address", hint: "The IP address of the caller", def: false },
+         ];
+         const EVENT_FIELDS = { source: ["source", "condition"], locals: ["locals"], args: ["args"], return_value: ["return_value"], globals: ["globals"], exc_value: ["exc_value"] };
+         const exportChoices = Object.fromEntries(EXPORT_OPTIONS.map((o) => [o.key, o.def]));
+         let exportTarget = null;
+
+         function eventData(e) {
+            let d = e.data;
+            if (typeof d === "string") { try { d = JSON.parse(d); } catch { return null; } }
+            return d && typeof d === "object" ? d : null;
+         }
+
+         function traceHas(data, key) {
+            const r = data.request || {};
+            if (key === "query_string") return !!r.query_string;
+            if (key === "remote_addr") return !!r.remote_addr;
+            if (key === "exc_value" && r.exception) return true;
+            return (data.events || []).some((e) => {
+               const d = eventData(e);
+               return !!d && (EVENT_FIELDS[key] || []).some((f) => d[f] != null && (typeof d[f] !== "object" || Object.keys(d[f]).length > 0));
+            });
+         }
+
+         function buildExport(data, include) {
+            const out = JSON.parse(JSON.stringify(data));
+            const r = out.request;
+            if (!include.query_string && r.query_string) r.query_string = "";
+            if (!include.remote_addr && r.remote_addr) r.remote_addr = null;
+            if (!include.exc_value && r.exception) r.exception = String(r.exception).split(":")[0];
+            for (const e of out.events) {
+               const d = eventData(e);
+               if (!d) continue;
+               let changed = false;
+               for (const o of EXPORT_OPTIONS) {
+                  if (include[o.key]) continue;
+                  for (const f of EVENT_FIELDS[o.key] || []) if (f in d) { delete d[f]; changed = true; }
+               }
+               if (changed) e.data = typeof e.data === "string" ? JSON.stringify(d) : d;
+            }
+            const prev = data.export && Array.isArray(data.export.omitted) ? data.export.omitted.map(String) : [];
+            const now = EXPORT_OPTIONS.filter((o) => !include[o.key] && traceHas(data, o.key)).map((o) => o.label);
+            const all = [...new Set([...prev, ...now])];
+            if (all.length) out.export = { omitted: all }; else delete out.export;
+            return out;
+         }
+         /* export-options:end */
+
+         function openExport(data) {
+            exportTarget = data;
+            const box = $("xOptions");
+            box.innerHTML = "";
+            for (const o of EXPORT_OPTIONS) {
+               const has = traceHas(data, o.key);
+               const row = document.createElement("label");
+               row.className = "x-opt" + (has ? "" : " off");
+               row.innerHTML = '<input type="checkbox" data-key="' + o.key + '"' + (has && exportChoices[o.key] ? " checked" : "") + (has ? "" : " disabled") + " /><span>" + esc(o.label) + "<small>" + esc(has ? o.hint : "Not in this trace") + "</small></span>";
+               box.appendChild(row);
+            }
+            $("exportModal").classList.add("show");
+            lock();
+         }
+         function closeExport() { $("exportModal").classList.remove("show"); lock(); }
+
+         function isTraceFile(d) {
+            return !!d && typeof d === "object" && !!d.request && typeof d.request === "object" && !Array.isArray(d.request) &&
+               typeof d.request.id === "string" && Array.isArray(d.events) &&
+               d.events.every((e) => e && typeof e === "object" && Number.isFinite(Number(e.seq)) && typeof e.type === "string");
+         }
+
+         async function openTraceFile(file) {
+            if (!file) return;
+            if (file.size > 25 * 1024 * 1024) { alert("This file is too large to open (limit 25 MB)."); return; }
+            let data;
+            try { data = JSON.parse(await file.text()); } catch { alert("This file is not valid JSON."); return; }
+            if (!isTraceFile(data)) { alert("This file is not a Traceveil trace.\n\nOpen a file downloaded with the Download JSON button, or the JSON returned by GET " + API_BASE + "/<trace-id>."); return; }
+            if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+            $("detailModal").classList.add("show");
+            lock();
+            renderDetail(data, file.name);
          }
 
          /* ---------- tree ---------- */
@@ -1076,7 +1245,7 @@
          function closeModal() { $("modal").classList.remove("show"); lock(); }
          $("mClose").addEventListener("click", closeModal);
          $("modal").addEventListener("click", (e) => { if (e.target === $("modal")) closeModal(); });
-         document.addEventListener("keydown", (e) => { if (e.key !== "Escape") return; if ($("modal").classList.contains("show")) closeModal(); else if (currentId()) closeDetail(); });
+         document.addEventListener("keydown", (e) => { if (e.key !== "Escape") return; if ($("exportModal").classList.contains("show")) closeExport(); else if ($("modal").classList.contains("show")) closeModal(); else if ($("detailModal").classList.contains("show")) closeDetail(); });
          $("dClose").addEventListener("click", closeDetail);
          $("detailModal").addEventListener("click", (e) => { if (e.target === $("detailModal")) closeDetail(); });
 
@@ -1085,6 +1254,19 @@
          $("limitSelect").addEventListener("change", () => { state.limit = parseInt($("limitSelect").value, 10); loadList(); });
          $("refreshBtn").addEventListener("click", () => { loadList(); if (currentId()) loadDetail(currentId()); });
          $("deleteAllBtn").addEventListener("click", deleteAll);
+         $("xCancel").addEventListener("click", closeExport);
+         $("exportModal").addEventListener("click", (e) => { if (e.target === $("exportModal")) closeExport(); });
+         $("xDownload").addEventListener("click", () => {
+            const include = {};
+            $("xOptions").querySelectorAll("input[data-key]").forEach((i) => {
+               include[i.dataset.key] = i.checked || i.disabled;
+               if (!i.disabled) exportChoices[i.dataset.key] = i.checked;
+            });
+            downloadTrace(buildExport(exportTarget, include));
+            closeExport();
+         });
+         $("openFileBtn").addEventListener("click", () => $("fileInput").click());
+         $("fileInput").addEventListener("change", (e) => { const f = e.target.files[0]; e.target.value = ""; openTraceFile(f); });
          function applyTheme(t) { document.documentElement.dataset.theme = t; $("themeBtn").textContent = t === "dark" ? "Light mode" : "Dark mode"; }
          $("themeBtn").addEventListener("click", () => {
             const t = document.documentElement.dataset.theme === "dark" ? "light" : "dark";

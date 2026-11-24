@@ -64,15 +64,21 @@ The same trace helps you check the order you intended. Events appear outermost f
 
 ## Sharing a failure with teammates
 
-A trace can provide more useful context than a stack trace or a screenshot. Developers can use captured traces to communicate:
+A trace can provide more useful context than a stack trace or a screenshot. It shows the request that caused the problem, the execution path, where the exception happened, and the values just before the failure.
 
-* The request that caused the problem
-* The execution path
-* The exception location
-* Relevant locals and globals
-* The events immediately before the failure
+To share one with a teammate:
 
-Because traces can be redacted and stored in a database you control, teams can review debugging data without automatically sending application details to a hosted observability platform.
+1. Open the trace in your dashboard and click **Download JSON**. Choose what to include, such as source lines, local variables, or return values, and leave out anything you don't want to share.
+2. Send the file with your bug report or pull request.
+3. Your teammate clicks **Open trace file** in their own dashboard and chooses the file. They see the same execution tree you saw.
+
+The trace is shown read-only, along with a note listing anything you left out. It is not saved in your teammate's database, so nothing is added to their traces and they don't need your encryption key.
+
+<Warning>
+    The downloaded file is plain JSON. Encryption protects the database, not exported files. Redaction has already removed known-sensitive values, but it cannot catch every secret. Global variables, the query string, and the client address are left out by default. Review what you include before attaching a trace to a public issue, and never share traces of production traffic.
+</Warning>
+
+See [Export and open a trace](/api-reference/trace-api#export-and-open-a-trace) for the file format.
 
 ## Reviewing unfamiliar code
 
@@ -106,7 +112,7 @@ Traceveil is designed for development environments where detailed execution data
 
 * **Your own storage:** traces are stored in a database you choose and encrypted at rest. Nothing is sent to an external service.
 * **Capture controls:** use `ignore_paths`, `sample`, and `capture_globals` to decide what is recorded, and known-sensitive values are redacted.
-* **Protected dashboard:** require authentication with `dependencies`, and enable Traceveil per environment with `enabled`. See the [example application](https://github.com/Traceveil/Traceveil/blob/main/examples/app/main.py).
+* **Protected dashboard:** require authentication with `dependencies`, and enable Traceveil per environment with `enabled`. See the [example application](https://github.com/Traceveil/Traceveil/blob/main/examples/main.py).
 
 <Warning>
     Traces can contain request data and local variables. Keep Traceveil disabled in production unless you have reviewed what it captures.

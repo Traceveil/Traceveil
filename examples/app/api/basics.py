@@ -1,6 +1,6 @@
 import asyncio
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, UploadFile
 
 router = APIRouter(tags=["Basics"])
 
@@ -22,6 +22,11 @@ async def load_user(user_id):
     # simulate an async DB call
     await asyncio.sleep(0.01)
     return USERS.get(user_id)
+
+
+@router.post("/uploadfile/")
+async def create_upload_file(file: UploadFile):
+    return {"filename": file.filename}
 
 
 @router.get("/branch")
