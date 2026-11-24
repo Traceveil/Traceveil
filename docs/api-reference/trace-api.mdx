@@ -13,14 +13,14 @@ By default the API is available under:
 If you set a custom `prefix`, the API is served at `{prefix}/api`. The examples below use the default.
 
 <Warning>
-  Do not expose the Traceveil API to untrusted users. Trace data contains application debugging information and should be treated as sensitive. Protect it with `dependencies`. See [Protect the dashboard](/frameworks/fastapi#param-dependencies).
+    Do not expose the Traceveil API to untrusted users. Trace data contains application debugging information and should be treated as sensitive. Protect it with `dependencies`. See the [example application](https://github.com/Traceveil/Traceveil/blob/main/examples/main.py) for a complete example.
 </Warning>
 
 ## Authentication
 
 If you passed `dependencies` to `init_app`, every API request must satisfy them. Requests that do not satisfy them are rejected, usually with `401` or `403`, depending on your dependency.
 
-With the HTTP Basic example from the FastAPI guide, add credentials to each request:
+If you protect the API with HTTP Basic authentication, as in the [example application](https://github.com/Traceveil/Traceveil/blob/main/examples/main.py), add credentials to each request:
 
 ```bash
 curl -u admin:change-me "http://127.0.0.1:8000/traceveil/api?limit=20"
@@ -129,6 +129,37 @@ Each event has:
 | `ts_ms` | Time of the event, in milliseconds.                                         |
 | `data`  | Event details as a JSON-encoded string.                                     |
 
+## Export and open a trace
+
+A trace can be saved as a file and opened in another dashboard.
+
+**Export.** In the dashboard, open a trace and click **Download JSON**. Choose what the file includes:
+
+| Option             | What it contains                                     |
+| ------------------ | ---------------------------------------------------- |
+| Source code lines  | Executed lines and branch conditions, as written     |
+| Local variables    | Variables inside each function                       |
+| Function arguments | Values passed to each function                       |
+| Return values      | What each function returned                          |
+| Global variables   | Global values the traced code used (off by default)  |
+| Exception messages | The message text, not the exception type             |
+| Query string       | May contain tokens or personal data (off by default) |
+| Client address     | The IP address of the caller (off by default)        |
+
+Options that the trace does not contain are disabled. The file has the same structure as the JSON that `GET /traceveil/api/{request_id}` returns. When you leave something out, the file also has an `export.omitted` list of what was left out, which the dashboard shows when the file is opened. To export everything, save the API response yourself:
+
+```bash
+curl -o trace.json "http://127.0.0.1:8000/traceveil/api/<request_id>"
+```
+
+**Open.** In any Traceveil dashboard, click **Open trace file** and choose the file. The trace opens in the detail panel, read-only. It is shown in your browser only. It is not sent to the server or saved to the database.
+
+A file must have the structure of the `GET /traceveil/api/{request_id}` response: a `request` object with an `id`, and an `events` array.
+
+<Warning>
+    An exported file is not encrypted, and the options above only remove data. They don't find secrets for you. Review the file before sharing it, and do not share traces of production traffic. A file created with `curl` contains everything.
+</Warning>
+
 ## Delete a trace
 
 ```http
@@ -178,7 +209,7 @@ A successful response contains:
 ```
 
 <Warning>
-  This permanently deletes every stored trace and cannot be undone.
+    This permanently deletes every stored trace and cannot be undone.
 </Warning>
 
 ## Missing traces
@@ -209,7 +240,7 @@ The Traceveil dashboard is available separately at:
 /traceveil
 ```
 
-The dashboard lists traces and opens each one in a detail panel. It uses the Trace API to retrieve and inspect traces, and you can link directly to a trace with `/traceveil#<request_id>`.
+The dashboard lists traces and opens each one in a detail panel. It can also open a trace file that someone shared with you. It uses the Trace API to retrieve and inspect traces, and you can link directly to a trace with `/traceveil#<request_id>`.
 
 ## Security
 
