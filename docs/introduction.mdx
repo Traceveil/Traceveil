@@ -53,10 +53,6 @@ This provides two layers of protection:
 * **Redaction** prevents known-sensitive values from being captured.
 * **Encryption** protects stored request and event data if the database is accessed directly.
 
-For example, a request trace may contain application values while sensitive fields appear in their redacted form in the Traceveil dashboard.
-
-![Example of a Traceveil request trace with sensitive values redacted](/images/traceveil-redacted-trace.png)
-
 <Note>
   Encryption protects stored trace data, while redaction reduces the amount of sensitive information captured in the first place. Neither restricts who can open the dashboard, and redaction cannot recognize every possible secret. Treat all traces as sensitive. Learn more in [Redaction](/concepts/data-redaction) and [Encryption](/concepts/encryption).
 </Note>
