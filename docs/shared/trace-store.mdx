@@ -18,9 +18,17 @@ from traceveil import TraceStore
 
 store = TraceStore(
     trace_encryption_key=os.environ["TRACE_ENCRYPTION_KEY"],
-    database_url=os.environ["DATABASE_URL"]
+    database_url=os.environ["DATABASE_URL"],
 )
 ```
+
+```env .env
+TRACE_ENCRYPTION_KEY=your-generated-fernet-key
+# Use your own database URL: SQLite, PostgreSQL, or Supabase URI String (PostgreSQL Connection String)
+DATABASE_URL=sqlite:///traceveil.db
+```
+
+Create one `TraceStore` and pass the same instance to your framework integration.
 
 ### `TraceStore` parameters
 
@@ -30,11 +38,40 @@ store = TraceStore(
 	See the [Encryption](/concepts/encryption) guide for instructions on generating and configuring the key.
 </ParamField>
 
-
 <ParamField path="database_url" type="string" required>
-	The URL of the database used to store trace data.
+	The SQLAlchemy URL of the database used to store trace data. There is no default: you choose the database by providing its URL.
+
+	Supported databases:
+
+	<CodeGroup>
+		```text SQLite
+		sqlite:///traceveil.db
+		```
+
+		```text PostgreSQL
+		postgresql://user:password@localhost:5432/traceveil
+		```
+
+		```text Supabase
+		postgresql://postgres:<password>@db.<project-ref>.supabase.co:5432/postgres
+		```
+	</CodeGroup>
+
+	For Supabase, use the database connection string from your project's settings.
 
 	<Info>
-		Make sure the application has permission to create and write to the configured location.
+		Make sure the application can reach the database and has permission to create and write tables. For SQLite, it also needs permission to create the file. Relative SQLite paths are created relative to the directory where the application starts.
 	</Info>
+
+	<Warning>
+		A database URL for PostgreSQL or Supabase contains credentials. Load it from an environment variable and do not commit it to source control.
+	</Warning>
+
+	<Warning>
+		A SQLite database file contains your captured traces. Add it to `.gitignore` and do not commit it. When Traceveil is enabled, it prints a reminder with the file name for relative SQLite paths.
+	</Warning>
 </ParamField>
+
+<Note>
+	The encryption key and database URL are needed wherever the `TraceStore` is created, even if Traceveil is disabled with `enabled=False`.
+</Note>

@@ -1,0 +1,108 @@
+---
+title: Examples
+description: Two worked examples that show what Traceveil captures, including circular Pydantic references and decorated endpoints.
+---
+
+These examples come from the Traceveil example application. Each one shows the code, the request to send, and what to look for in the dashboard.
+
+<Note>
+    The examples use **FastAPI** as the web framework, because it is the framework Traceveil currently supports. The traces you see here describe what your own application code did, so the same ideas apply to any code that runs during a request.
+</Note>
+
+## Run the examples
+
+From the repository root:
+
+```bash
+cd examples
+./scripts/start_app.sh
+```
+
+Then open the dashboard at `/traceveil`. If you protected it with the example's Basic authentication, log in with the credentials from your `.env` file.
+
+<Note>
+    Both examples trace HTTP requests, so each one appears as a single trace in the dashboard after you send the request.
+</Note>
+
+## Example 1: Circular references in Pydantic models
+
+Objects that refer to themselves can break tools that walk through application data. This example builds a Pydantic model whose `child` field points back to itself, and shows how Traceveil captures it.
+
+<Card title="View the source" icon="github" href="https://github.com/Traceveil/Traceveil/blob/main/examples/app/api/circular.py">
+    See the full code for this example on GitHub.
+</Card>
+
+### Send the request
+
+```bash
+curl -i http://127.0.0.1:8000/circular/pydantic
+```
+
+The response is a `500` error.
+
+<Frame caption="The trace of GET /circular/pydantic">
+    <img src="/images/circular-pydantic-trace.png" alt="Traceveil trace of the circular Pydantic example, showing a 500 status, an unhandled ValueError, and the redacted and circular values" />
+</Frame>
+
+### What to look for
+
+* **Redaction.** The `password` field appears as `***REDACTED***` in every event that shows the node.
+* **Circular reference marker.** After `node.child = node`, the `child` field is shown as `<circular reference>`. Traceveil detects the cycle and stops there, instead of following it forever.
+* **The request still completes in the trace.** The handler's events end with a normal `return`, and the dashboard shows the full request, including its `500` status.
+* **The exception banner.** At the top of the trace, Traceveil shows `ValueError: Circular reference detected (id repeated)`.
+
+<Warning>
+    Traceveil shows each executed source line as written. If you pass a secret as a literal in code, such as `PydanticNode(name="root", password="super_secret")`, that text appears in the line's source. Redaction hides values it captures, not text in your source. This example sets the password as a field default so the call line contains no secret. Keep real secrets out of source code.
+</Warning>
+
+### Why the status is 500
+
+The failure does not happen inside the handler. The handler returns normally, and FastAPI then fails while converting the returned model to JSON, because the model contains itself.
+
+That is why the handler's events show a `return` but the request still ends in `500` with an exception banner. The exception comes from response serialization, which runs after your function has returned.
+
+<Tip>
+    The bug is in the example's data, not in Traceveil. The example is deliberate: it shows that Traceveil can capture self-referencing data safely while your application fails on it. To fix the endpoint, return a model without the cycle, or exclude the `child` field from the response.
+</Tip>
+
+## Example 2: Trace decorator behavior
+
+Decorators wrap your endpoint, so the code that runs for a request is not only the function you wrote. This example traces an endpoint that is wrapped by a custom decorator.
+
+<Card title="View the source" icon="github" href="https://github.com/Traceveil/Traceveil/blob/main/examples/app/api/decorator.py">
+    See the full code for this example on GitHub.
+</Card>
+
+### Send the request
+
+```bash
+curl http://127.0.0.1:8000/data
+```
+
+<Frame caption="The trace of GET /data">
+    <img src="/images/decorator-trace.png" alt="Traceveil trace of the decorator example, showing the wrapper call, the nested get_data call, a branch event, and the return value" />
+</Frame>
+
+### What to look for
+
+* **The decorator is part of the trace.** The top of the tree is `wrapper()`, the function FastAPI actually calls, not `get_data()`.
+* **Your endpoint is nested inside it.** Expand the `get_data()` call under `wrapper()` to see the endpoint's own events. The decorator's lines run before and after it.
+* **Shared state.** The line `request.state.custom_user = "Guest_User"` runs before the endpoint, and the endpoint's response includes `Guest_User`. The trace shows the order in which this happened.
+* **Branch events.** For `if isinstance(response, dict):` Traceveil records which way the condition went (`TRUE`) and which line ran next, with a short explanation under the event.
+* **Changes to the response.** The line events after the branch show `processed_by` and `status` being added to the response dictionary, and the final `return` shows the `JSONResponse` that was sent.
+
+<Note>
+    The `request` argument shows the ASGI scope of the request, which is why the first events display a long value. Click an event's data to open the full value in the event detail panel.
+</Note>
+
+## More examples
+
+<CardGroup cols={2}>
+    <Card title="Redaction" icon="eye-slash" href="/concepts/data-redaction">
+        How passwords, tokens, and other secrets are hidden in traces.
+    </Card>
+
+    <Card title="Tracing" icon="route" href="/concepts/tracing">
+        What a trace contains and how a request is traced.
+    </Card>
+</CardGroup>

@@ -1,14 +1,32 @@
+---
+title: Trace API
+description: HTTP endpoints for listing, inspecting, and deleting traces captured by Traceveil.
+---
 Traceveil exposes a small HTTP API for browsing and managing captured request traces.
 
-The API is available under:
+By default the API is available under:
 
 ```text
 /traceveil/api
 ```
 
+If you set a custom `prefix`, the API is served at `{prefix}/api`. The examples below use the default.
+
 <Warning>
-  Do not expose the Traceveil API to untrusted users. Trace data contains application debugging information and should be treated as sensitive.
+  Do not expose the Traceveil API to untrusted users. Trace data contains application debugging information and should be treated as sensitive. Protect it with `dependencies`. See [Protect the dashboard](/frameworks/fastapi#param-dependencies).
 </Warning>
+
+## Authentication
+
+If you passed `dependencies` to `init_app`, every API request must satisfy them. Requests that do not satisfy them are rejected, usually with `401` or `403`, depending on your dependency.
+
+With the HTTP Basic example from the FastAPI guide, add credentials to each request:
+
+```bash
+curl -u admin:change-me "http://127.0.0.1:8000/traceveil/api?limit=20"
+```
+
+The examples below omit credentials for brevity.
 
 ## List traces
 
@@ -16,7 +34,7 @@ The API is available under:
 GET /traceveil/api
 ```
 
-Returns captured request traces ordered by start time.
+Returns captured request traces, newest first.
 
 ### Query parameters
 
@@ -37,6 +55,30 @@ Filter by path:
 curl "http://127.0.0.1:8000/traceveil/api?q=/checkout"
 ```
 
+### Response
+
+A JSON array of trace summaries:
+
+```json
+[
+    {
+        "id": "01J...",
+        "method": "GET",
+        "path": "/checkout",
+        "query_string": "user_id=1",
+        "remote_addr": "127.0.0.1",
+        "started_at": "2026-09-10T23:15:00Z",
+        "duration_ms": 14.5,
+        "status_code": 200,
+        "exception": null,
+        "event_count": 42,
+        "truncated": false
+    }
+]
+```
+
+`remote_addr`, `status_code`, and `exception` can be `null`. `truncated` is `true` when the request reached `max_events`.
+
 ## Get a trace
 
 ```http
@@ -51,15 +93,41 @@ Example:
 curl "http://127.0.0.1:8000/traceveil/api/<request_id>"
 ```
 
-The response contains:
+The response contains the request summary and its events, ordered by sequence:
 
-* Request metadata
-* Execution events
-* Event sequence
-* Function information
-* Source file and line
-* Timing information
-* Event data
+```json
+{
+    "request": {
+        "id": "01J...",
+        "method": "GET",
+        "path": "/checkout",
+        "...": "..."
+    },
+    "events": [
+        {
+            "seq": 1,
+            "type": "call",
+            "func": "checkout",
+            "file": "main.py",
+            "line": 42,
+            "ts_ms": 0.12,
+            "data": "{\"args\": {\"user_id\": \"1\"}}"
+        }
+    ]
+}
+```
+
+Each event has:
+
+| Field   | Description                                                                 |
+| ------- | --------------------------------------------------------------------------- |
+| `seq`   | Position of the event within the request.                                   |
+| `type`  | The kind of event, such as `call`, `line`, `branch`, `return`, `exception`. |
+| `func`  | The function that produced the event.                                       |
+| `file`  | The source file.                                                            |
+| `line`  | The source line.                                                            |
+| `ts_ms` | Time of the event, in milliseconds.                                         |
+| `data`  | Event details as a JSON-encoded string.                                     |
 
 ## Delete a trace
 
@@ -109,6 +177,10 @@ A successful response contains:
 }
 ```
 
+<Warning>
+  This permanently deletes every stored trace and cannot be undone.
+</Warning>
+
 ## Missing traces
 
 Requests for a trace that does not exist return:
@@ -125,6 +197,10 @@ with:
 }
 ```
 
+## OpenAPI documentation
+
+The dashboard and API routes are hidden from your application's OpenAPI schema by default. To show them, mount the router yourself with `include_in_schema=True`. See [manual setup](/frameworks/fastapi#advanced-manual-setup).
+
 ## Dashboard
 
 The Traceveil dashboard is available separately at:
@@ -133,8 +209,10 @@ The Traceveil dashboard is available separately at:
 /traceveil
 ```
 
-The dashboard uses the Trace API to retrieve and inspect captured traces.
+The dashboard lists traces and opens each one in a detail panel. It uses the Trace API to retrieve and inspect traces, and you can link directly to a trace with `/traceveil#<request_id>`.
 
 ## Security
 
 Traceveil captures debugging information and stores request and event data in an encrypted form. Known-sensitive values are redacted before persistence.
+
+Encryption protects stored data. It does not restrict who can read traces through the API, so always protect the API with authentication.

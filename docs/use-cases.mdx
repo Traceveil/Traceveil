@@ -1,4 +1,7 @@
-# Use cases
+---
+title: Use cases
+description: Where request-level execution tracing helps during development, from reproducing errors to finding out why middleware rejected a request.
+---
 
 Traceveil helps developers understand what happened inside a web request without manually adding print statements or stepping through every line in a debugger.
 
@@ -8,37 +11,68 @@ When building quickly with AI-assisted development or experimenting with a new i
 
 Useful for:
 
-- Checking whether generated code follows the expected path
-- Understanding unfamiliar code written by an AI assistant
-- Finding incorrect assumptions about request data
-- Inspecting state across asynchronous operations
-- Debugging prototypes before adding permanent instrumentation
+* Checking whether generated code follows the expected path
+* Understanding unfamiliar code written by an AI assistant
+* Finding incorrect assumptions about request data
+* Inspecting state across asynchronous operations
+* Debugging prototypes before adding permanent instrumentation
 
 ## Reproducing errors
 
-Traceveil captures the execution context leading up to an exception, including the request, source locations, calls, and relevant variable state.
+Traceveil captures the execution context leading up to an exception, including the request, source locations, calls, and the local variables, arguments, and return values along the way.
 
 This makes it easier to answer:
 
-- Which input triggered the failure?
-- Which branch was taken?
-- What was the value of a local variable before the exception?
-- Which functions executed first?
-- Did the error occur before or after an awaited operation?
+* Which input triggered the failure?
+* Which branch was taken?
+* What was the value of a local variable before the exception?
+* Which functions executed first?
+* Did the error occur before or after an awaited operation?
 
 Instead of adding temporary logging and trying to reproduce the problem repeatedly, inspect the captured trace for the failed request.
+
+<Note>
+    Traces have an event limit (`max_events`). If a trace is marked as truncated, later events, which often include the exception, may be missing. Raise `max_events` or turn off `capture_lines` and send the request again.
+</Note>
+
+## Find out why a request never reached your endpoint
+
+A common middleware problem is a request that gets a response, such as a `429` or `401`, without ever running your endpoint. Logs usually only say that the request was rejected. They don't show which check decided it, or why.
+
+With Traceveil added as your outermost middleware, that request is traced like any other:
+
+1. Open the dashboard and find the request, for example `GET /checkout` with status `429`.
+2. Open the trace. Its first event is your middleware's `__call__`, not your endpoint.
+3. Follow the events to see the path the middleware took: the `if` branch that matched and its condition, the values it checked, and the call that produced the rejection.
+
+An illustrative trace looks like this:
+
+```text
+RateLimitMiddleware.__call__()        middleware.py:24
+  ✓ TRUE  if self.is_limited(scope):  → line 33
+  reject()                            middleware.py:41
+  return
+```
+
+There is no `checkout()` call, which confirms that the request stopped in the middleware. The trace also shows which middleware, which condition, and which values led to the rejection.
+
+The same trace helps you check the order you intended. Events appear outermost first, so if an authentication middleware is supposed to run before a rate limiter, you can see in the trace whether it did.
+
+<Note>
+    This works when Traceveil is added **last**. If you add Traceveil first, a rejected request never reaches it and is never traced. The exact events in a trace depend on your middleware code. See [Choose where to add Traceveil](/frameworks/fastapi#choose-where-to-add-traceveil).
+</Note>
 
 ## Sharing a failure with teammates
 
 A trace can provide more useful context than a stack trace or a screenshot. Developers can use captured traces to communicate:
 
-- The request that caused the problem
-- The execution path
-- The exception location
-- Relevant locals and globals
-- The events immediately before the failure
+* The request that caused the problem
+* The execution path
+* The exception location
+* Relevant locals and globals
+* The events immediately before the failure
 
-Because traces can be redacted and stored locally, teams can review debugging data without automatically sending application details to a hosted observability platform.
+Because traces can be redacted and stored in a database you control, teams can review debugging data without automatically sending application details to a hosted observability platform.
 
 ## Reviewing unfamiliar code
 
@@ -46,40 +80,47 @@ Traceveil is useful when joining a project or investigating code written by some
 
 Use it to:
 
-- Follow a request through multiple layers
-- Identify unexpected function calls
-- Understand conditional behavior
-- Verify assumptions about shared state
-- Learn an unfamiliar FastAPI or Flask application
+* Follow a request through multiple layers
+* Identify unexpected function calls
+* Understand conditional behavior
+* Verify assumptions about shared state
+* Learn an unfamiliar FastAPI application
 
 ## Testing edge cases
 
 Traceveil can help inspect behavior for inputs that are difficult to reason about statically, such as:
 
-- Missing or invalid data
-- Unauthenticated requests
-- Empty collections
-- Large values
-- Failed database lookups
-- Slow asynchronous operations
-- Concurrent requests
+* Missing or invalid data
+* Unauthenticated requests
+* Empty collections
+* Large values
+* Failed database lookups
+* Slow asynchronous operations
+* Concurrent requests
 
 The captured trace shows not only the final response, but also how the application arrived there.
 
 ## Local development and privacy-sensitive debugging
 
-Traceveil is designed for development environments where detailed execution data is useful but should remain under local control.
+Traceveil is designed for development environments where detailed execution data is useful but should remain under your control.
 
-Its local SQLite storage, optional encryption, redaction support, ignored paths, and sampling controls help developers capture detailed traces without exposing them to an external service by default.
+* **Your own storage:** traces are stored in a database you choose and encrypted at rest. Nothing is sent to an external service.
+* **Capture controls:** use `ignore_paths`, `sample`, and `capture_globals` to decide what is recorded, and known-sensitive values are redacted.
+* **Protected dashboard:** require authentication with `dependencies`, and enable Traceveil per environment with `enabled`. See the [example application](https://github.com/Traceveil/Traceveil/blob/main/examples/app/main.py).
+
+<Warning>
+    Traces can contain request data and local variables. Keep Traceveil disabled in production unless you have reviewed what it captures.
+</Warning>
 
 ## What Traceveil is not
 
 Traceveil is not a replacement for:
 
-- Production monitoring and alerting
-- Distributed tracing across multiple services
-- A general-purpose interactive debugger
-- A profiler for optimizing entire applications
+* Production monitoring and alerting
+* Distributed tracing across multiple services
+* A general-purpose interactive debugger
+* A profiler for optimizing entire applications
+* A tracer for background jobs, command-line scripts, or other non-HTTP code
 
 It is most useful when the question is:
 

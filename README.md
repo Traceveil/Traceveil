@@ -58,9 +58,9 @@ A minimal FastAPI setup:
 ```python
 import os
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from traceveil import TraceStore
-from traceveil.fastapi import configure_traceveil
+from traceveil.fastapi import FastAPITraceveil
 
 app = FastAPI()
 
@@ -69,13 +69,20 @@ store = TraceStore(
     databse_url=os.environ["DATABASE_URL"],
 )
 
-configure_traceveil(
-    app,
+traceveil = FastAPITraceveil(
     store,
-    trace_roots=(os.path.dirname(__file__),),
-    mount=True,
+    trace_roots=[os.path.dirname(__file__)],
+)
+
+traceveil.init_app(
+    app,
+    dependencies=[Depends(require_admin)],  # your own auth dependency
 )
 ```
+
+`init_app` adds the tracing middleware and mounts the dashboard and API at `/traceveil` (configurable with `prefix`).
+
+> **Security:** Traces can contain sensitive data. Always protect the dashboard and API with `dependencies`, and disable Traceveil in production with `init_app(app, enabled=False)` unless you need it there.
 
 Traceveil can trace both synchronous and asynchronous endpoints:
 
@@ -96,7 +103,7 @@ async def async_endpoint():
         return {"result": "large"}
 ```
 
-When `mount=True`, the Traceveil dashboard is available at:
+After calling `init_app`, the Traceveil dashboard is available at:
 
 ```text
 /traceveil

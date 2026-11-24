@@ -1,117 +1,93 @@
-import asyncio
 import os
+import secrets
 import sys
 from pathlib import Path
+from typing import Annotated
 
-from app.api.circular import router as circular_api_router
-from app.api.decorator import router as decorator_api_router
-from app.api.sensitive import router as secrets_api_router
+from app.api.basics import router as basics_router
+from app.api.circular import router as circular_router
+from app.api.decorator import router as decorator_router
+from app.api.sensitive import router as sensitive_router
+from app.api.tour import router as tour_router
 from config import get_settings
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException
+from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from middlewares import RateLimitMiddleware
 
+# Make traceveil importable when the package isn't installed.
+# Must run before any `traceveil` import.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+
+
 from traceveil import TraceStore
-from traceveil.fastapi import IgnoredPath, configure_traceveil
-
-# Ensure traceveil is importable even when the package isn't installed
-_src = str(Path(__file__).resolve().parent.parent / "src")
-if _src not in sys.path:
-    sys.path.insert(0, _src)
-
+from traceveil.fastapi import FastAPITraceveil, IgnoredPath
 
 settings = get_settings()
-
-app = FastAPI()
+app = FastAPI(title="Traceveil examples")
 
 store = TraceStore(
-    trace_encryption_key=settings.trace_encryption_key,
-    database_url=settings.database_url,
+    trace_encryption_key=settings.TRACE_ENCRYPTION_KEY,
+    database_url=settings.DATABASE_URL,
 )
 
-is_traceveil_path = configure_traceveil(
-    app,
+# --- Traceveil -------------------------------------------------------------
+tv = FastAPITraceveil(
     store,
-    mount=True,
+    trace_roots=[os.path.dirname(__file__)],
     ignore_paths=[
         IgnoredPath(path=app.docs_url),
         IgnoredPath(path=app.openapi_url),
         IgnoredPath(path=app.redoc_url),
         IgnoredPath(path=app.swagger_ui_oauth2_redirect_url),
-        # IgnoredPath(path="/checkout", methods={"GET"}),
+        # Ignore only some methods:
+        # IgnoredPath(path="/checkout", methods={"POST"}),
     ],
-    trace_roots=(os.path.dirname(__file__),),
+    add_trace_id_header=True,  # every traced response carries x-trace-id
 )
 
-app.add_middleware(
-    RateLimitMiddleware,
-    skip_paths=[is_traceveil_path],
+# Traces can contain sensitive data, so protect the dashboard and API.
+# Basic auth works in a browser (it prompts), unlike a custom header.
+_basic = HTTPBasic()
+
+
+def require_dashboard_auth(
+    creds: Annotated[HTTPBasicCredentials, Depends(_basic)],
+) -> None:
+    username = settings.TRACEVEIL_DASHBOARD_USERNAME or ""
+    password = (
+        settings.TRACEVEIL_DASHBOARD_PASSWORD.get_secret_value()
+        if settings.TRACEVEIL_DASHBOARD_PASSWORD
+        else ""
+    )
+
+    # Encode to bytes: compare_digest raises TypeError on non-ASCII str.
+    ok = secrets.compare_digest(
+        creds.username.encode(), username.encode()
+    ) & secrets.compare_digest(creds.password.encode(), password.encode())
+
+    if not (username and password and ok):
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid credentials",
+            headers={"WWW-Authenticate": "Basic"},
+        )
+
+
+# --- Your own middleware ---------------------------------------------------
+# Must be registered before init_app. Uses bypass_traceveil to exclude
+# Traceveil's internal routes from rate limiting.
+# Docs: https://traceveil.mintlify.site/frameworks/fastapi#middleware
+app.add_middleware(RateLimitMiddleware, skip_paths=tv.bypass_traceveil)
+
+tv.init_app(
+    app,
+    enabled=settings.TRACEVEIL_ENABLED,
+    dependencies=[Depends(require_dashboard_auth)],
 )
 
-USERS = {1: {"name": "Ada", "member": True}, 2: {"name": "Grace", "member": False}}
-
-
-def calculate_discount(price, is_member):
-    if is_member:
-        rate = 0.15
-    elif price > 500:
-        rate = 0.10
-    else:
-        rate = 0.05
-
-    return price * rate
-
-
-async def load_user(user_id):
-    # simulate an async DB call
-    await asyncio.sleep(0.01)
-    return USERS.get(user_id)
-
-
-@app.get("/branch")
-def branch(value: int):
-    if value > 10:
-        result = "large"
-    elif value > 5:
-        result = "medium"
-    else:
-        result = "small"
-
-    if result == "large":
-        result += "-nested"
-
-    return {"result": result}
-
-
-@app.get("/checkout")
-async def checkout(user_id: int = 1, price: float = 100):
-
-    user = await load_user(user_id)
-    if user is None:
-        raise HTTPException(status_code=404, detail="user not found")
-    final_price = calculate_discount(price, user["member"])
-    return {"user": user["name"], "final_price": final_price}
-
-
-@app.get("/broken")
-async def broken(user_id: int = 99):
-    user = await load_user(user_id)
-    # will raise if user_id isn't in the dict -- deliberate, to show exception capture
-    return {"member": user["member"]}  # type: ignore
-
-
-@app.get("/slow_checkout")
-async def slow_checkout(user_id: int = 1, price: float = 100, delay: float = 0.0):
-    """Awaits mid-request so concurrent requests interleave on the same
-    event-loop thread -- this is what actually exercises the refcounted
-    enable/disable and contextvar scoping."""
-    user = await load_user(user_id)
-    await asyncio.sleep(delay)  # <- yields control back to the event loop
-    if user is None:
-        raise HTTPException(status_code=404, detail="user not found")
-    final_price = calculate_discount(price, user["member"])
-    return {"user": user["name"], "final_price": final_price, "delay": delay}
-
-
-app.include_router(secrets_api_router, tags=["Secret checks"])
-app.include_router(circular_api_router, tags=["Circular references traces"])
-app.include_router(decorator_api_router, tags=["Trace Decorator Behavior"])
+# --- Examples --------------------------------------------------------------
+app.include_router(basics_router)
+app.include_router(tour_router)
+app.include_router(sensitive_router, tags=["Secret checks"])
+app.include_router(circular_router, tags=["Circular references traces"])
+app.include_router(decorator_router, tags=["Trace decorator behavior"])
