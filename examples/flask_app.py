@@ -5,8 +5,8 @@ import secrets
 from config import get_settings
 from flask import Flask, Response, request
 
-from traceveil.flask import FlaskTraceveil
-from traceveil.store import TraceStore
+from traceveil import TraceStore
+from traceveil.integrations import FlaskTraceveil
 
 app = Flask(__name__)
 

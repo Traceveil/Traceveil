@@ -5,7 +5,7 @@ from datetime import datetime
 import pytest
 from pydantic import ValidationError
 
-from traceveil.types import (
+from traceveil.integrations.types import (
     DeleteAllTracesResponse,
     DeleteTraceResponse,
     TraceDetailResponse,

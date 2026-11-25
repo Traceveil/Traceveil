@@ -60,7 +60,7 @@ import os
 
 from fastapi import Depends, FastAPI
 from traceveil import TraceStore
-from traceveil.fastapi import FastAPITraceveil
+from traceveil.integrations import FastAPITraceveil
 
 app = FastAPI()
 

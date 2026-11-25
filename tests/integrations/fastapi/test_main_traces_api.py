@@ -2,16 +2,18 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 from cryptography.fernet import Fernet
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.testclient import TestClient
 
+if TYPE_CHECKING:
+    from traceveil import TraceStore
+
 from traceveil.context import current_buffer
-from traceveil.fastapi import FastAPITraceveil
-from traceveil.fastapi.main import IgnoredPath
-from traceveil.store import TraceStore
+from traceveil.integrations import FastAPITraceveil, IgnoredPath
 
 FERNET_KEY = Fernet.generate_key().decode()  # type: ignore
 
