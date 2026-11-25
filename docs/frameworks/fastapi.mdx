@@ -54,7 +54,7 @@ import os
 from fastapi import Depends, FastAPI
 
 from traceveil import TraceStore
-from traceveil.fastapi import FastAPITraceveil
+from traceveil.integrations import FastAPITraceveil
 
 app = FastAPI()
 
@@ -164,7 +164,7 @@ traceveil.init_app(
         FastAPI applications commonly exclude automatically generated documentation routes:
 
         ```python main.py
-        from traceveil.fastapi import IgnoredPath
+        from traceveil.integrations import IgnoredPath
 
         ignore_paths=[
             # Ignore all methods for these paths

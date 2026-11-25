@@ -1,13 +1,17 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 from flask import Flask, abort, request
 
 from traceveil.context import current_buffer
-from traceveil.flask import FlaskTraceveil, IgnoredPath
+from traceveil.integrations import FlaskTraceveil, IgnoredPath
 from traceveil.store import TraceStore
+
+if TYPE_CHECKING:
+    from traceveil import TraceStore
 
 TRACE_ROOTS = (str(Path(__file__)),)
 
@@ -68,7 +72,9 @@ def save_trace(store: TraceStore, request_id: str, *, path: str, method: str = "
 # --------------------------------------------------------------------------
 # init_app: enabling, disabling, guards
 # --------------------------------------------------------------------------
-def test_init_app_disabled_registers_no_routes_but_keeps_prefix_reserved(trace_store):
+def test_init_app_disabled_registers_no_routes_but_keeps_prefix_reserved(
+    trace_store: TraceStore,
+):
     app = create_app()
     traceveil = create_traceveil(trace_store)
 
@@ -82,7 +88,7 @@ def test_init_app_disabled_registers_no_routes_but_keeps_prefix_reserved(trace_s
     assert traceveil.bypass_traceveil(traceveil.api_base_url) is True
 
 
-def test_init_app_is_disabled_by_default(trace_store):
+def test_init_app_is_disabled_by_default(trace_store: TraceStore):
     app = create_app()
     traceveil = create_traceveil(trace_store)
 
@@ -91,7 +97,7 @@ def test_init_app_is_disabled_by_default(trace_store):
     assert app.test_client().get(traceveil.prefix).status_code == 404
 
 
-def test_init_app_raises_when_called_twice_on_same_app(trace_store):
+def test_init_app_raises_when_called_twice_on_same_app(trace_store: TraceStore):
     app = create_app()
     traceveil = create_traceveil(trace_store)
 
@@ -101,7 +107,7 @@ def test_init_app_raises_when_called_twice_on_same_app(trace_store):
         traceveil.init_app(app, enabled=True)
 
 
-def test_init_app_can_be_used_on_multiple_apps(trace_store):
+def test_init_app_can_be_used_on_multiple_apps(trace_store: TraceStore):
     traceveil = create_traceveil(trace_store)
     app_one, app_two = create_app(), create_app()
 
@@ -112,7 +118,7 @@ def test_init_app_can_be_used_on_multiple_apps(trace_store):
     assert app_two.test_client().get(traceveil.prefix).status_code == 200
 
 
-def test_add_middleware_raises_when_called_twice_on_same_app(trace_store):
+def test_add_middleware_raises_when_called_twice_on_same_app(trace_store: TraceStore):
     app = create_app()
     traceveil = create_traceveil(trace_store)
 
@@ -122,7 +128,9 @@ def test_add_middleware_raises_when_called_twice_on_same_app(trace_store):
         traceveil.add_middleware(app)
 
 
-def test_init_app_after_manual_add_middleware_raises_and_leaves_no_routes(trace_store):
+def test_init_app_after_manual_add_middleware_raises_and_leaves_no_routes(
+    trace_store: TraceStore,
+):
     app = create_app()
     traceveil = create_traceveil(trace_store)
 
@@ -134,7 +142,7 @@ def test_init_app_after_manual_add_middleware_raises_and_leaves_no_routes(trace_
     assert app.test_client().get(traceveil.prefix).status_code == 404
 
 
-def test_prefix_must_not_be_root(trace_store):
+def test_prefix_must_not_be_root(trace_store: TraceStore):
     with pytest.raises(ValueError):
         create_traceveil(trace_store, prefix="/")
 
@@ -142,7 +150,7 @@ def test_prefix_must_not_be_root(trace_store):
 # --------------------------------------------------------------------------
 # before_request (authentication)
 # --------------------------------------------------------------------------
-def test_init_app_applies_before_request_to_dashboard_and_api(trace_store):
+def test_init_app_applies_before_request_to_dashboard_and_api(trace_store: TraceStore):
     app = create_app()
     traceveil = create_traceveil(trace_store)
 
@@ -165,7 +173,7 @@ def test_init_app_applies_before_request_to_dashboard_and_api(trace_store):
     assert client.delete(traceveil.api_base_url, headers=headers).status_code == 200
 
 
-def test_before_request_does_not_affect_application_routes(trace_store):
+def test_before_request_does_not_affect_application_routes(trace_store: TraceStore):
     app = create_app()
 
     @app.get("/hello")
@@ -181,7 +189,9 @@ def test_before_request_does_not_affect_application_routes(trace_store):
 # --------------------------------------------------------------------------
 # Prefix, dashboard and bypass
 # --------------------------------------------------------------------------
-def test_dashboard_and_api_are_served_and_bypass_matches_reserved_paths(trace_store):
+def test_dashboard_and_api_are_served_and_bypass_matches_reserved_paths(
+    trace_store: TraceStore,
+):
     app = create_app()
     traceveil = create_traceveil(trace_store)
 
@@ -198,7 +208,7 @@ def test_dashboard_and_api_are_served_and_bypass_matches_reserved_paths(trace_st
     assert traceveil.bypass_traceveil("/hello") is False
 
 
-def test_custom_prefix_moves_dashboard_api_and_reserved_paths(trace_store):
+def test_custom_prefix_moves_dashboard_api_and_reserved_paths(trace_store: TraceStore):
     app = create_app()
     traceveil = create_traceveil(trace_store, prefix="/_debug/traces")
 
@@ -212,7 +222,7 @@ def test_custom_prefix_moves_dashboard_api_and_reserved_paths(trace_store):
     assert client.get("/traceveil").status_code == 404
 
 
-def test_dashboard_html_points_to_configured_api_base_url(trace_store):
+def test_dashboard_html_points_to_configured_api_base_url(trace_store: TraceStore):
     app = create_app()
     traceveil = create_traceveil(trace_store, prefix="/_debug/traces")
 
@@ -229,7 +239,7 @@ def test_dashboard_html_points_to_configured_api_base_url(trace_store):
 # --------------------------------------------------------------------------
 # Tracing behavior
 # --------------------------------------------------------------------------
-def test_traces_requests_and_respects_ignore_paths_and_methods(trace_store):
+def test_traces_requests_and_respects_ignore_paths_and_methods(trace_store: TraceStore):
     app = create_app()
 
     @app.route("/hello", methods=["GET", "POST"])
@@ -274,7 +284,7 @@ def test_traces_requests_and_respects_ignore_paths_and_methods(trace_store):
     assert traces[0]["exception"] is None
 
 
-def test_does_not_trace_requests_when_sample_returns_false(trace_store):
+def test_does_not_trace_requests_when_sample_returns_false(trace_store: TraceStore):
     app = create_app()
 
     @app.get("/hello")
@@ -295,7 +305,7 @@ def test_does_not_trace_requests_when_sample_returns_false(trace_store):
     assert client.get(traceveil.api_base_url).get_json() == []
 
 
-def test_sample_receives_the_wsgi_environ(trace_store):
+def test_sample_receives_the_wsgi_environ(trace_store: TraceStore):
     app = create_app()
 
     @app.get("/api/items")
@@ -319,7 +329,7 @@ def test_sample_receives_the_wsgi_environ(trace_store):
     assert client.get("/other").headers.get("x-trace-id") is None
 
 
-def test_failing_sample_does_not_fail_the_request(trace_store):
+def test_failing_sample_does_not_fail_the_request(trace_store: TraceStore):
     app = create_app()
 
     @app.get("/hello")
@@ -338,7 +348,7 @@ def test_failing_sample_does_not_fail_the_request(trace_store):
     assert client.get(traceveil.api_base_url).get_json() == []
 
 
-def test_failing_store_does_not_fail_the_request(trace_store, monkeypatch):
+def test_failing_store_does_not_fail_the_request(trace_store: TraceStore, monkeypatch):
     app = create_app()
 
     @app.get("/hello")
@@ -356,7 +366,7 @@ def test_failing_store_does_not_fail_the_request(trace_store, monkeypatch):
     assert app.test_client().get("/hello").status_code == 200
 
 
-def test_trace_id_header_is_absent_by_default(trace_store):
+def test_trace_id_header_is_absent_by_default(trace_store: TraceStore):
     app = create_app()
 
     @app.get("/hello")
@@ -369,7 +379,7 @@ def test_trace_id_header_is_absent_by_default(trace_store):
     assert "x-trace-id" not in app.test_client().get("/hello").headers
 
 
-def test_unhandled_exception_is_recorded_with_500_status(trace_store):
+def test_unhandled_exception_is_recorded_with_500_status(trace_store: TraceStore):
     app = create_app()
 
     @app.get("/broken")
@@ -389,7 +399,7 @@ def test_unhandled_exception_is_recorded_with_500_status(trace_store):
     assert trace["exception"] == "ValueError: boom"
 
 
-def test_http_errors_are_traced_without_an_exception(trace_store):
+def test_http_errors_are_traced_without_an_exception(trace_store: TraceStore):
     app = create_app()
 
     @app.get("/missing")
@@ -409,7 +419,7 @@ def test_http_errors_are_traced_without_an_exception(trace_store):
     assert trace["exception"] is None
 
 
-def test_traceveil_routes_are_not_traced(trace_store):
+def test_traceveil_routes_are_not_traced(trace_store: TraceStore):
     app = create_app()
     traceveil = create_traceveil(trace_store, add_trace_id_header=True)
     traceveil.init_app(app, enabled=True)
@@ -421,7 +431,7 @@ def test_traceveil_routes_are_not_traced(trace_store):
     assert response.get_json() == []
 
 
-def test_real_tracer_records_view_events(trace_store):
+def test_real_tracer_records_view_events(trace_store: TraceStore):
     """Needs the real tracer: checks that the view's execution is captured."""
     app = create_app()
 
@@ -443,7 +453,7 @@ def test_real_tracer_records_view_events(trace_store):
     assert any(e["type"] == "return" for e in events)
 
 
-def test_real_tracer_records_async_view_events(trace_store):
+def test_real_tracer_records_async_view_events(trace_store: TraceStore):
     """Needs the real tracer and ``flask[async]``. Flask runs async views in a thread."""
     app = create_app()
 
@@ -467,7 +477,7 @@ def test_real_tracer_records_async_view_events(trace_store):
 # --------------------------------------------------------------------------
 # Traces API
 # --------------------------------------------------------------------------
-def test_api_lists_filters_and_returns_trace_details(trace_store):
+def test_api_lists_filters_and_returns_trace_details(trace_store: TraceStore):
     save_trace(trace_store, "req-1", path="/alpha")
     save_trace(trace_store, "req-2", path="/beta")
     save_trace(trace_store, "req-3", path="/gamma", method="POST")
@@ -493,7 +503,7 @@ def test_api_lists_filters_and_returns_trace_details(trace_store):
 
 
 @pytest.mark.parametrize("limit", ["0", "501", "abc"])
-def test_api_rejects_invalid_limit(trace_store, limit):
+def test_api_rejects_invalid_limit(trace_store: TraceStore, limit):
     app = create_app()
     traceveil = create_traceveil(trace_store)
     traceveil.init_app(app, enabled=True)
@@ -505,7 +515,7 @@ def test_api_rejects_invalid_limit(trace_store, limit):
     assert response.status_code == 422
 
 
-def test_api_deletes_single_trace_and_all_traces(trace_store):
+def test_api_deletes_single_trace_and_all_traces(trace_store: TraceStore):
     save_trace(trace_store, "req-1", path="/alpha")
     save_trace(trace_store, "req-2", path="/beta")
 
@@ -522,7 +532,7 @@ def test_api_deletes_single_trace_and_all_traces(trace_store):
     assert response.get_json() == {"deleted": True, "count": 1}
 
 
-def test_api_returns_404_for_missing_trace(trace_store):
+def test_api_returns_404_for_missing_trace(trace_store: TraceStore):
     app = create_app()
     traceveil = create_traceveil(trace_store)
     traceveil.init_app(app, enabled=True)
@@ -534,7 +544,7 @@ def test_api_returns_404_for_missing_trace(trace_store):
         assert response.get_json()["detail"] == "Trace not found"
 
 
-def test_api_keeps_response_key_order(trace_store):
+def test_api_keeps_response_key_order(trace_store: TraceStore):
     save_trace(trace_store, "req-1", path="/alpha")
 
     app = create_app()
