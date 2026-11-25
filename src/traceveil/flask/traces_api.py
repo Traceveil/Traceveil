@@ -1,142 +1,124 @@
 from __future__ import annotations
 
-from datetime import datetime
+import json
+from datetime import datetime, timedelta
+from typing import Any
 
-from flask import Blueprint, abort, request
-from pydantic import BaseModel
+from flask import Blueprint, Response, request
+from pydantic import TypeAdapter
 
-from traceveil.models import TraceRequest
 from traceveil.store import TraceStore
+from traceveil.types import (
+    DeleteAllTracesResponse,
+    DeleteTraceResponse,
+    TraceResponse,
+    to_trace_detail,
+    to_trace_response,
+)
+
+_trace_list = TypeAdapter(list[TraceResponse])
 
 
-class TraceEventData(BaseModel):
-    seq: int
-    type: str
-    func: str
-    file: str
-    line: int
-    ts_ms: float
-    data: str
+def _json(body: str, status: int = 200) -> Response:
+    return Response(body, status=status, mimetype="application/json")
 
 
-class TraceResponse(BaseModel):
-    id: str
-    method: str
-    path: str
-    query_string: str
-    remote_addr: str | None
-    started_at: datetime
-    duration_ms: float
-    status_code: int | None
-    exception: str | None
-    event_count: int
-    truncated: bool
+def _error(detail: str, status: int) -> Response:
+    return _json(json.dumps({"detail": detail}), status)
 
 
-class TraceDetailResponse(BaseModel):
-    request: TraceResponse
-    events: list[TraceEventData]
+def _iso(value: Any) -> Any:
+    """Format datetimes the way the FastAPI integration does (UTC as ``Z``)."""
+    if not isinstance(value, datetime):
+        return value
+
+    text = value.isoformat()
+
+    if value.utcoffset() == timedelta(0):
+        text = text.removesuffix("+00:00") + "Z"
+
+    return text
 
 
-class DeleteAllTracesResponse(BaseModel):
-    deleted: bool
-    count: int
+def _summary(r: Any) -> dict[str, Any]:
+    return {
+        "id": r.id,
+        "method": r.method,
+        "path": r.path,
+        "query_string": r.query_string,
+        "remote_addr": r.remote_addr,
+        "started_at": _iso(r.started_at),
+        "duration_ms": r.duration_ms,
+        "status_code": r.status_code,
+        "exception": r.exception,
+        "event_count": r.event_count,
+        "truncated": r.truncated,
+    }
 
 
-class DeleteTraceResponse(BaseModel):
-    deleted: bool
-    request_id: str
+def _event(e: Any) -> dict[str, Any]:
+    return {
+        "seq": e.seq,
+        "type": e.type,
+        "func": e.func,
+        "file": e.file,
+        "line": e.line,
+        "ts_ms": e.ts_ms,
+        "data": e.data,
+    }
 
 
-class TraceveilAPI:
-    def __init__(self, *, store: TraceStore) -> None:
-        self.store = store
-        self.blueprint = Blueprint(
-            "traceveil_api",
-            __name__,
+def register_trace_routes(bp: Blueprint, store: TraceStore) -> None:
+    """Add the trace API routes (``/api``, ``/api/<request_id>``) to ``bp``.
+
+    The responses have the same JSON shape as the FastAPI integration, so the
+    dashboard and exported trace files work with both.
+    """
+
+    def list_traces() -> Response:
+        try:
+            limit = int(request.args.get("limit", "100"))
+        except ValueError:
+            return _error("limit must be an integer", 422)
+
+        if not 1 <= limit <= 500:
+            return _error("limit must be between 1 and 500", 422)
+
+        items = [
+            to_trace_response(r)
+            for r in store.get_requests(limit=limit, q=request.args.get("q", ""))
+        ]
+        return _json(_trace_list.dump_json(items).decode())
+
+    def delete_all_traces() -> Response:
+        return _json(
+            DeleteAllTracesResponse(
+                deleted=True, count=store.delete_all()
+            ).model_dump_json()
         )
-        self._register_routes()
 
-    @staticmethod
-    def _prepare_trace_response(
-        request: TraceRequest,
-    ) -> TraceResponse:
-        return TraceResponse(
-            id=request.id,
-            method=request.method,
-            path=request.path,
-            query_string=request.query_string,
-            remote_addr=request.remote_addr,
-            started_at=request.started_at,
-            duration_ms=request.duration_ms,
-            status_code=request.status_code,
-            exception=request.exception,
-            event_count=request.event_count,
-            truncated=request.truncated,
+    def trace_detail(request_id: str) -> Response:
+        trace = store.get_request(request_id)
+        if trace is None:
+            return _error("Trace not found", 404)
+
+        return _json(
+            to_trace_detail(trace, store.get_events(request_id)).model_dump_json()
         )
 
-    def _register_routes(self):
+    def delete_trace(request_id: str) -> Response:
+        if not store.delete_trace(request_id):
+            return _error("Trace not found", 404)
+        return _json(
+            DeleteTraceResponse(deleted=True, request_id=request_id).model_dump_json()
+        )
 
-        @self.blueprint.get("")
-        def list_traces():
-            limit = request.args.get("limit", default=100, type=int)
-            q = request.args.get("q", default="")
+    rules = [
+        ("/api", "list_traces", list_traces, ["GET"]),
+        ("/api", "delete_all_traces", delete_all_traces, ["DELETE"]),
+        ("/api/<request_id>", "trace_detail", trace_detail, ["GET"]),
+        ("/api/<request_id>", "delete_trace", delete_trace, ["DELETE"]),
+    ]
 
-            if limit is None or not 1 <= limit <= 500:
-                abort(400, description="limit must be between 1 and 500")
-
-            requests = self.store.get_requests(
-                limit=limit,
-                q=q,
-            )
-
-            return [
-                self._prepare_trace_response(item).model_dump(mode="json")
-                for item in requests
-            ]
-
-        @self.blueprint.delete("")
-        def delete_all_traces():
-            count = self.store.delete_all()
-
-            return DeleteAllTracesResponse(
-                deleted=True,
-                count=count,
-            ).model_dump(mode="json")
-
-        @self.blueprint.get("/<request_id>")
-        def trace_detail(request_id: str):
-            item = self.store.get_request(request_id)
-
-            if item is None:
-                abort(404, description="Trace not found")
-
-            events = self.store.get_events(request_id)
-
-            return TraceDetailResponse(
-                request=self._prepare_trace_response(item),
-                events=[
-                    TraceEventData(
-                        seq=event.seq,
-                        type=event.type,
-                        func=event.func,
-                        file=event.file,
-                        line=event.line,
-                        ts_ms=event.ts_ms,
-                        data=event.data,
-                    )
-                    for event in events
-                ],
-            ).model_dump(mode="json")
-
-        @self.blueprint.delete("/<request_id>")
-        def delete_trace(request_id: str):
-            deleted = self.store.delete_trace(request_id)
-
-            if not deleted:
-                abort(404, description="Trace not found")
-
-            return DeleteTraceResponse(
-                deleted=True,
-                request_id=request_id,
-            ).model_dump(mode="json")
+    for rule, endpoint, view, methods in rules:
+        bp.add_url_rule(rule, endpoint, view, methods=methods, strict_slashes=False)

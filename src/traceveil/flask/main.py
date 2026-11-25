@@ -1,45 +1,29 @@
 from __future__ import annotations
 
-import re
-import weakref
 from collections.abc import Callable, Sequence
-from pathlib import Path, PurePosixPath, PureWindowsPath
-from typing import Literal
+from typing import Any
 
 from flask import Blueprint, Flask, Response
-from pydantic import BaseModel, Field
-from sqlalchemy import make_url
+from flask.signals import got_request_exception
+from werkzeug.wsgi import get_path_info
 
-from traceveil.flask.middleware import WSGITracingMiddleware
-from traceveil.flask.traces_api import TraceveilAPI
+from traceveil.core import IgnoredPath, TraceveilCore
+from traceveil.flask.middleware import (
+    WSGITracingMiddleware,
+    record_unhandled_exception,
+)
+from traceveil.flask.traces_api import register_trace_routes
 from traceveil.store import TraceStore
-from traceveil.tracer import RequestTracer
 
-VALID_METHODS = Literal[
-    "GET",
-    "POST",
-    "PUT",
-    "PATCH",
-    "DELETE",
-    "OPTIONS",
-    "HEAD",
-    "*",
-]
+__all__ = ["FlaskTraceveil", "IgnoredPath"]
 
 
-class IgnoredPath(BaseModel):
-    path: str | None = Field(
-        default=None,
-        description="The path to ignore for tracing.",
-    )
-    methods: set[VALID_METHODS] = Field(
-        default={"*"},
-        description="HTTP methods to ignore. '*' matches all methods.",
-    )
+class FlaskTraceveil(TraceveilCore):
+    """Flask integration for Traceveil request tracing.
 
-
-class FlaskTraceveil:
-    """Flask integration for Traceveil request tracing."""
+    Provides a dashboard/API blueprint, a tracing WSGI middleware, and
+    ``init_app`` as a one-call setup. Use the building blocks for finer control.
+    """
 
     def __init__(
         self,
@@ -50,98 +34,91 @@ class FlaskTraceveil:
         ignore_paths: list[IgnoredPath] | None = None,
         capture_lines: bool = True,
         capture_globals: bool = False,
-        sample: Callable[[dict], bool] = lambda _: True,
+        sample: Callable[[dict[str, Any]], bool] = lambda _: True,
         max_events: int = 5000,
         add_trace_id_header: bool = False,
     ) -> None:
-        self.store = store
-        self.prefix = "/" + prefix.strip("/")
+        """
+        Args:
+            store: TraceStore used to persist captured traces.
+            trace_roots: Filesystem roots of the application code to trace.
+            prefix: URL prefix where the dashboard and API are served.
+            ignore_paths: Exact paths (and methods) that should not be traced.
+            capture_lines: Capture line-level execution events.
+            capture_globals: Capture globals used by traced functions.
+                May record sensitive data.
+            sample: Callback deciding whether a request is traced. It receives
+                the WSGI ``environ`` and returns True to trace the request.
+            max_events: Maximum events recorded per request.
+            add_trace_id_header: Add an ``x-trace-id`` header to traced responses.
+        """
 
-        if self.prefix == "/":
-            raise ValueError("prefix must not be the root path")
-
-        self._initialized_apps: weakref.WeakSet[Flask] = weakref.WeakSet()
-        self._middleware_apps: weakref.WeakSet[Flask] = weakref.WeakSet()
-
-        self.tracer = RequestTracer(
-            trace_roots,
+        super().__init__(
+            store,
+            trace_roots=trace_roots,
+            prefix=prefix,
+            ignore_paths=ignore_paths,
             capture_lines=capture_lines,
             capture_globals=capture_globals,
             max_events=max_events,
+            add_trace_id_header=add_trace_id_header,
         )
-
         self.sample = sample
-        self.add_trace_id_header = add_trace_id_header
 
-        self._reserved = re.compile(rf"^{re.escape(self.prefix)}(?:/.*)?$")
-
-        self.ignore_paths: dict[str, set[VALID_METHODS]] = {}
-
-        for rule in ignore_paths or []:
-            if rule.path is None:
-                continue
-
-            self.ignore_paths.setdefault(rule.path, set()).update(rule.methods)
-
-        self.api_base_url = f"{self.prefix}/api"
-
-        self._dashboard_html = self._load_dashboard_html(api_base_url=self.api_base_url)
-
+    # Building blocks
     def create_blueprint(
         self,
         *,
-        url_prefix: str | None = None,
+        before_request: Sequence[Callable[[], Any]] | None = None,
     ) -> Blueprint:
-        """Create the Traceveil dashboard and API blueprint.
+        """Build the blueprint serving the dashboard and API.
 
-        Mount it at self.prefix.
+        Must be registered with ``url_prefix=self.prefix``, since the dashboard
+        and the reserved-path check depend on it.
+
+        Args:
+            before_request: Functions run before every Traceveil route, for
+                example to require authentication. Each one takes no arguments
+                and returns ``None`` to allow the request, or a response (or
+                calls ``abort``) to stop it. Traces can contain sensitive data,
+                so protect them.
         """
 
-        blueprint = Blueprint(
-            "traceveil",
-            __name__,
-            url_prefix=url_prefix or self.prefix,
+        bp = Blueprint("traceveil", __name__)
+
+        for check in before_request or []:
+            bp.before_request(check)
+
+        bp.add_url_rule(
+            "", "dashboard", self._dashboard, methods=["GET"], strict_slashes=False
         )
+        register_trace_routes(bp, self.store)
 
-        @blueprint.get("/")
-        @blueprint.get("")
-        def dashboard():
-            return Response(
-                self._dashboard_html,
-                mimetype="text/html",
-            )
+        return bp
 
-        api = TraceveilAPI(store=self.store)
-        blueprint.register_blueprint(
-            api.blueprint,
-            url_prefix="/api",
-        )
-
-        return blueprint
+    def _dashboard(self) -> Response:
+        return Response(self._dashboard_html, mimetype="text/html")
 
     def add_middleware(self, app: Flask) -> None:
-        """Install the WSGI tracing middleware."""
+        """Wrap ``app.wsgi_app`` with the tracing middleware.
+
+        Raises:
+            RuntimeError: If the middleware was already added to this app.
+        """
 
         if app in self._middleware_apps:
             raise RuntimeError("Traceveil middleware is already added to this app.")
 
-        def sample_excluding_self(scope: dict) -> bool:
-            path = scope.get("path", "").strip()
-            method = scope.get("method", "").upper().strip()
+        def sample_excluding_self(environ: dict[str, Any]) -> bool:
+            path = get_path_info(environ)
+            method = environ.get("REQUEST_METHOD", "")
 
-            if self.bypass_traceveil(path):
+            if self.should_skip(path, method):
                 return False
 
-            ignored_methods = self.ignore_paths.get(path)
+            return self.sample(environ)
 
-            if ignored_methods and (
-                "*" in ignored_methods or method in ignored_methods
-            ):
-                return False
-
-            return self.sample(scope)
-
-        app.wsgi_app = WSGITracingMiddleware(
+        app.wsgi_app = WSGITracingMiddleware(  # type: ignore[method-assign]
             app.wsgi_app,
             tracer=self.tracer,
             store=self.store,
@@ -149,95 +126,47 @@ class FlaskTraceveil:
             add_trace_id_header=self.add_trace_id_header,
         )
 
-        self._middleware_apps.add(app)
+        # Flask turns unhandled exceptions into 500 responses before they reach
+        # the middleware, so record them from the signal.
+        got_request_exception.connect(record_unhandled_exception, app, weak=False)
+
+        self._middleware_apps.add(app)  # only after success
 
     def init_app(
         self,
         app: Flask,
         *,
         enabled: bool = False,
+        before_request: Sequence[Callable[[], Any]] | None = None,
     ) -> None:
-        """Register Traceveil dashboard, API, and middleware."""
+        """Register the blueprint at ``self.prefix`` and add the tracing middleware.
+
+        Args:
+            app: Flask application to instrument.
+            enabled: If False, do nothing (e.g. disable in production).
+            before_request: Functions run before every Traceveil route, for
+                example to require authentication.
+
+        Raises:
+            RuntimeError: if already initialized on this app.
+        """
 
         if not enabled:
             return
 
+        # Fail before modifying the app, so a failed call leaves no routes behind.
         if app in self._middleware_apps:
             raise RuntimeError("Traceveil middleware is already added to this app.")
 
         if app in self._initialized_apps:
             raise RuntimeError("Traceveil is already initialized on this app.")
 
-        app.register_blueprint(self.create_blueprint())
-
+        app.register_blueprint(
+            self.create_blueprint(before_request=before_request),
+            url_prefix=self.prefix,
+        )
         self.add_middleware(app)
 
         self._initialized_apps.add(app)
 
-        self._print_installation_info()
-
-    def bypass_traceveil(self, path: str) -> bool:
-        """Check whether a path belongs to Traceveil."""
-
-        return bool(self._reserved.match(path))
-
-    @staticmethod
-    def _load_dashboard_html(api_base_url: str) -> str:
-        project_root = Path(__file__).resolve().parents[1]
-        html_path = project_root / "ui" / "index.html"
-
-        html = html_path.read_text(encoding="utf-8")
-
-        return html.replace("{{API_BASE_URL}}", api_base_url)
-
-    @staticmethod
-    def _sqlite_gitignore_path(db_url: str) -> str | None:
-        """Return the relative SQLite database path."""
-
-        try:
-            url = make_url(db_url)
-        except Exception:  # noqa: BLE001
-            return None
-
-        if url.get_backend_name() != "sqlite":
-            return None
-
-        database = url.database
-
-        if not database or database == ":memory:":
-            return None
-
-        if database.startswith("file:"):
-            database = database.removeprefix("file:").split("?", 1)[0]
-
-            if not database or database.startswith(":memory:"):
-                return None
-
-        if (
-            PurePosixPath(database).is_absolute()
-            or PureWindowsPath(database).is_absolute()
-        ):
-            return None
-
-        return database
-
-    def _print_installation_info(self) -> None:
-        sqlite_path = self._sqlite_gitignore_path(self.store.db_url)
-
-        lines = [
-            "\n",
-            "\033[1;36m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m\n",
-            "\033[1;36m  🔍 Traceveil (Flask)\033[0m\n",
-            "\033[1;36m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m\n",
-            f"\033[1;32m  UI    \033[0m {self.prefix}\n",
-            f"\033[1;33m  API   \033[0m {self.api_base_url}\n",
-            f"\033[1;33m  Reserved Prefix \033[0m {self.prefix}/*\n",
-            (
-                f"\033[1;31m  ⚠ Add to .gitignore: \033[0m {sqlite_path}\n"
-                if sqlite_path
-                else ""
-            ),
-            "\033[1;36m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m\n",
-        ]
-
-        print("".join(lines))
+        self._print_installation_info()  # only after everything succeeded
