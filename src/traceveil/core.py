@@ -80,7 +80,7 @@ class TraceveilCore:
         Use it in your own global middleware (rate limiting, auth, logging)
         to skip Traceveil routes.
 
-        See example at: https://github.com/Traceveil/Traceveil/blob/main/examples/middlewares.py
+        See example at: https://github.com/Traceveil/Traceveil/blob/main/examples/app/middlewares.py
         """
 
         return bool(self._reserved.match(path))

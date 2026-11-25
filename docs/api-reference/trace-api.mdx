@@ -13,14 +13,14 @@ By default the API is available under:
 If you set a custom `prefix`, the API is served at `{prefix}/api`. The examples below use the default.
 
 <Warning>
-    Do not expose the Traceveil API to untrusted users. Trace data contains application debugging information and should be treated as sensitive. Protect it with `dependencies`. See the [example application](https://github.com/Traceveil/Traceveil/blob/main/examples/main.py) for a complete example.
+    Do not expose the Traceveil API to untrusted users. Trace data contains application debugging information and should be treated as sensitive. Protect it with `dependencies`. See the [example application](https://github.com/Traceveil/Traceveil/blob/main/examples/run_fastapi.py) for a complete example.
 </Warning>
 
 ## Authentication
 
 If you passed `dependencies` to `init_app`, every API request must satisfy them. Requests that do not satisfy them are rejected, usually with `401` or `403`, depending on your dependency.
 
-If you protect the API with HTTP Basic authentication, as in the [example application](https://github.com/Traceveil/Traceveil/blob/main/examples/main.py), add credentials to each request:
+If you protect the API with HTTP Basic authentication, as in the [example application](https://github.com/Traceveil/Traceveil/blob/main/examples/run_fastapi.py), add credentials to each request:
 
 ```bash
 curl -u admin:change-me "http://127.0.0.1:8000/traceveil/api?limit=20"

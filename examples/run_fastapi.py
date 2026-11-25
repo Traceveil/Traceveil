@@ -9,10 +9,10 @@ from app.api.circular import router as circular_router
 from app.api.decorator import router as decorator_router
 from app.api.sensitive import router as sensitive_router
 from app.api.tour import router as tour_router
+from app.middlewares import RateLimitMiddleware
 from config import get_settings
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
-from middlewares import RateLimitMiddleware
 
 # Make traceveil importable when the package isn't installed.
 # Must run before any `traceveil` import.
