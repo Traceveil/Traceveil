@@ -1,5 +1,9 @@
+import asyncio
+import os
+import secrets
+
 from config import get_settings
-from flask import Flask
+from flask import Flask, Response, request
 
 from traceveil.flask import FlaskTraceveil
 from traceveil.store import TraceStore
@@ -14,18 +18,51 @@ store = TraceStore(
     database_url=settings.DATABASE_URL,
 )
 
+
+def require_dashboard_auth():
+    auth = request.authorization
+    username = settings.TRACEVEIL_DASHBOARD_USERNAME or ""
+    password = settings.TRACEVEIL_DASHBOARD_PASSWORD or ""
+
+    ok = (
+        auth is not None
+        and auth.type == "basic"
+        and secrets.compare_digest((auth.username or "").encode(), username.encode())
+        & secrets.compare_digest((auth.password or "").encode(), password.encode())
+    )
+
+    if not (username and password and ok):
+        return Response(
+            "Unauthorized", 401, {"WWW-Authenticate": 'Basic realm="Traceveil"'}
+        )
+
+
 traceveil = FlaskTraceveil(
     store,
-    trace_roots=["."],
+    trace_roots=[os.path.dirname(__file__)],
     add_trace_id_header=True,
 )
 
-traceveil.init_app(app, enabled=True)
+traceveil.init_app(app, enabled=True, before_request=[require_dashboard_auth])
 
 
 @app.get("/")
 def home():
     return {"message": "Hello from Flask!"}
+
+
+async def fetch_greeting(name: str) -> str:
+    await asyncio.sleep(
+        0.01
+    )  # simulate an async call, such as a database or API request
+    return f"Hello, {name}!"
+
+
+@app.get("/async")
+async def async_home():
+    name = request.args.get("name", "Flask")
+    greeting = await fetch_greeting(name)
+    return {"message": greeting}
 
 
 if __name__ == "__main__":

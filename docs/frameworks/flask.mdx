@@ -1,5 +1,468 @@
+---
+title: Flask
+description: Integrate Traceveil with Flask applications, with a protected dashboard and API, request sampling, middleware ordering, and trace ID response headers.
+---
+
+import TraceStore from "/shared/trace-store.mdx";
+
+Traceveil traces the execution of your Flask views, hooks, and helper functions for each request, and shows the traces in a dashboard.
+
+This guide covers installing Traceveil, configuring encrypted trace storage, integrating Traceveil with Flask, protecting the dashboard, and working with your own middleware and hooks.
+
+## Before you begin
+
+You need:
+
+* Python 3.14 or newer
+* A Flask 3 application
+* Traceveil installed in your environment
+* A Fernet encryption key
+* A database URL
+
+<Card title="Understand tracing" icon="route" href="/concepts/tracing">
+   Learn what a Traceveil trace contains and how requests move through the tracing lifecycle.
+</Card>
+
+## Install `Traceveil` Package
+
+Install the Flask integration using your preferred Python package manager.
+
+<CodeGroup>
+   ```bash pip
+   pip install "traceveil[flask]"
+   ```
+
+   ```bash uv
+   uv add --dev "traceveil[flask]"
+   ```
+
+   ```bash poetry
+   poetry add --group dev "traceveil[flask]"
+   ```
+
+</CodeGroup>
+
+<TraceStore/>
+
+## Configure Flask
+
+Create a `FlaskTraceveil` instance, then attach it to your application with `init_app`:
+
+```python app.py
+import os
+
+from flask import Flask
+
+from traceveil import TraceStore
+from traceveil.flask import FlaskTraceveil
+
+app = Flask(__name__)
+
+store = TraceStore(...)
+
+traceveil = FlaskTraceveil(
+    store,
+    trace_roots=[os.path.dirname(__file__)],
+    add_trace_id_header=True,
+)
+
+traceveil.init_app(
+    app,
+    enabled=True,
+    before_request=[require_dashboard_auth],  # see the example application
+)
+```
+
+`init_app` registers the dashboard and API at `prefix` (default `/traceveil`) and wraps your application with the tracing middleware.
+
+<Card title="Example application" icon="github" href="https://github.com/Traceveil/Traceveil/blob/main/examples/flask_app.py">
+   See a complete Flask application that uses Traceveil.
+</Card>
+
+<Warning>
+   The dashboard and API expose captured debugging information. Always protect them with `before_request`. See the [example application](https://github.com/Traceveil/Traceveil/blob/main/examples/flask_app.py) for a complete example.
+</Warning>
+
+<Warning>
+   Call `init_app` while the application is being created, before it handles its first request. Calling it a second time on the same app raises a `RuntimeError`.
+</Warning>
+
+### Differences from FastAPI
+
+If you have used the FastAPI integration, the Flask one works the same way, with these differences:
+
+| FastAPI                                       | Flask                                  |
+| --------------------------------------------- | -------------------------------------- |
+| `dependencies=[Depends(...)]`                 | `before_request=[function]`            |
+| `sample` receives the ASGI `scope`            | `sample` receives the WSGI `environ`   |
+| Middleware is added with `app.add_middleware` | Middleware wraps `app.wsgi_app`        |
+| The whole response is traced                  | A streamed response body is not traced |
+
+### `FlaskTraceveil` parameters
+
+<ParamField path="store" type="TraceStore" required>
+   The `TraceStore` instance used to persist captured request traces.
+
+   - Configure the store separately and pass the same instance to `FlaskTraceveil`.
+
+</ParamField>
+
+<ParamField path="trace_roots" type="Sequence[str]" required>
+   Directories containing application source code that Traceveil should consider when collecting execution information.
+
+   For a typical application:
+
+   ```python
+   trace_roots=[os.path.dirname(__file__)]
+   ```
+
+</ParamField>
+
+<ParamField path="prefix" type="str" default="/traceveil">
+   URL prefix where the dashboard and API are served. The dashboard is available at `prefix` and the API at `{prefix}/api`.
+
+   ```python
+   FlaskTraceveil(store, trace_roots=[...], prefix="/_debug/traces")
+   ```
+
+   Everything under this prefix is reserved for Traceveil and is never traced.
+
+   <Note>
+      The blueprint must be registered at this exact prefix. The dashboard and the reserved-path check are built from it. `init_app` handles this for you.
+   </Note>
+
+</ParamField>
+
+<ParamField path="sample" type="Callable[[dict], bool]" default="lambda environ: True">
+   A function that decides whether an incoming request should be traced.
+
+   The function receives the WSGI `environ` and returns `True` to trace or `False` to skip. It runs after `ignore_paths` and Traceveil's own reserved routes have been excluded.
+
+   <Accordion title="Sampling patterns" icon="route">
+      ```python
+      # Skip static files
+      sample=lambda environ: not environ["PATH_INFO"].startswith("/static/")
+
+      # Only trace one area of the app
+      sample=lambda environ: environ["PATH_INFO"].startswith("/api/")
+
+      # Only trace write requests
+      sample=lambda environ: environ["REQUEST_METHOD"] in {"POST", "PUT", "PATCH", "DELETE"}
+
+      # Trace roughly 10% of requests
+      import random
+
+      sample=lambda environ: random.random() < 0.1
+
+      # Trace only when a debug header is sent
+      sample=lambda environ: "HTTP_X_DEBUG_TRACE" in environ
+      ```
+
+      <Info>
+         Sampling reduces runtime overhead and the amount of trace data stored. Request headers appear in the `environ` as `HTTP_<NAME>`, with dashes replaced by underscores.
+      </Info>
+   </Accordion>
+</ParamField>
+
+<ParamField path="ignore_paths" type="list[IgnoredPath]" default="None">
+   Request paths and HTTP methods that should be excluded from tracing.
+
+   Each `IgnoredPath` has a `path` and a set of `methods`. Methods default to `{"*"}`, which matches all methods.
+
+   <Accordion title="Examples" icon="route">
+      ```python app.py
+      from traceveil.flask import IgnoredPath
+
+      ignore_paths=[
+          # Ignore all methods for this path
+          IgnoredPath(path="/favicon.ico"),
+
+          # Ignore only GET requests for this path
+          IgnoredPath(path="/health", methods={"GET"}),
+      ]
+      ```
+
+      Methods must be uppercase (`"GET"`, `"POST"`, ...) or `"*"`.
+   </Accordion>
+
+   <Note>
+      Paths are matched **exactly**. Prefixes and URL rules such as `/users/<id>` are not supported. To skip a whole area, such as `/static/`, use `sample`.
+   </Note>
+
+   <Info>
+      Traceveil automatically excludes its own routes from tracing, including:
+
+      ```http
+      /traceveil
+      /traceveil/api
+      /traceveil/api/<request_id>
+      ```
+
+      If you change `prefix`, the new prefix is excluded instead.
+   </Info>
+
+</ParamField>
+
+<ParamField path="capture_lines" type="boolean" default="true">
+   Controls whether Traceveil captures individual source-code line execution events during tracing.
+
+   When enabled, Traceveil records the source lines executed during a request, providing more detailed information about the request's execution flow.
+
+   <Tip>
+      Disable line capture to reduce the number of events stored per trace and minimize trace storage overhead. Enable it when detailed line-level execution information is needed for debugging.
+   </Tip>
+
+</ParamField>
+
+<ParamField path="capture_globals" type="boolean" default="false">
+   Controls whether Traceveil captures global variables referenced during request tracing.
+
+   When enabled, Traceveil records relevant global values alongside source-code line execution events.
+
+   <Warning>
+      Global values may contain sensitive configuration or application state. Keep global capture disabled unless you specifically need it for debugging.
+   </Warning>
+
+</ParamField>
+
+<ParamField path="max_events" type="int" default="5000">
+   The maximum number of execution events captured for a single request.
+
+   When the configured limit is reached, Traceveil stops collecting additional events and marks the trace as **truncated**.
+
+</ParamField>
+
+<ParamField path="add_trace_id_header" type="boolean" default="false">
+   Controls whether Traceveil adds an `x-trace-id` header to responses for traced requests.
+
+   When enabled, clients can use the trace ID from the response header to locate the corresponding request trace.
+
+   ```http
+   x-trace-id: 01J...
+   ```
+
+   The header is disabled by default.
+
+</ParamField>
+
+### `init_app` parameters
+
+<ParamField path="app" type="Flask" required>
+   The Flask application to instrument.
+
+   `init_app` registers the dashboard and API at `prefix` and wraps `app.wsgi_app` with the tracing middleware.
+
+</ParamField>
+
+<ParamField path="enabled" type="boolean" default="false">
+   Controls whether Traceveil is attached to the application.
+
+   When `False`, `init_app` does nothing: no middleware is wrapped and no routes are registered.
+
+   ```python
+   traceveil.init_app(app, enabled=app.debug)
+   ```
+
+   <Tip>
+      Use `enabled` to keep the Traceveil configuration in your code while turning it off in production, for example from an environment setting.
+   </Tip>
+
+</ParamField>
+
+<ParamField path="before_request" type="Sequence[Callable]" default="None">
+   Functions that run before every Traceveil dashboard and API route. Use them to protect Traceveil's debugging interface with your application's authentication.
+
+   Each function takes no arguments. Return `None` to allow the request, or return a response (or call `abort`) to stop it.
+
+   ```python app.py
+   import secrets
+
+   from flask import Response, request
+
+
+   def require_dashboard_auth():
+       auth = request.authorization
+       username = settings.TRACEVEIL_DASHBOARD_USERNAME or ""
+       password = settings.TRACEVEIL_DASHBOARD_PASSWORD or ""
+
+       ok = (
+           auth is not None
+           and auth.type == "basic"
+           and secrets.compare_digest((auth.username or "").encode(), username.encode())
+           & secrets.compare_digest((auth.password or "").encode(), password.encode())
+       )
+
+       if not (username and password and ok):
+           return Response(
+               "Unauthorized", 401, {"WWW-Authenticate": 'Basic realm="Traceveil"'}
+           )
+
+
+   traceveil.init_app(app, enabled=True, before_request=[require_dashboard_auth])
+   ```
+
+   This example is written to be safe:
+
+   * **It fails closed.** If the username or password is not configured, every request is rejected.
+   * **It compares in constant time** and encodes to bytes, so non-ASCII credentials return `401` instead of an error.
+
+   A browser can't send custom headers when you open the dashboard, so use HTTP Basic authentication or your existing session authentication rather than an API-key header.
+
+   <Warning>
+      The dashboard and API expose captured debugging information, including request data and local variables. Never leave them reachable by untrusted users. Basic authentication sends credentials with every request, so only use it over HTTPS outside local development.
+   </Warning>
+
+</ParamField>
+
+## Advanced: manual setup
+
+`init_app` is a convenience wrapper. For finer control, use the building blocks directly:
+
+```python app.py
+app.register_blueprint(
+    traceveil.create_blueprint(before_request=[require_dashboard_auth]),
+    url_prefix=traceveil.prefix,
+)
+traceveil.add_middleware(app)
+```
+
+* **`create_blueprint(before_request=None)`** returns a Flask `Blueprint` with the dashboard and API. Register it with `url_prefix=traceveil.prefix`.
+* **`add_middleware(app)`** wraps `app.wsgi_app` with the tracing middleware. Calling it twice on the same app raises a `RuntimeError`.
+
+Use this when you want to register the blueprint yourself or choose exactly when the middleware is added.
+
 <Note>
-   Flask integration is planned for an upcoming release.
+   Don't combine `init_app` with a manual `add_middleware` call on the same app. `init_app` already adds the middleware.
 </Note>
 
-For the currently supported integration, see the [FastAPI guide](/frameworks/fastapi).
+## Middleware and hooks
+
+Traceveil works as a WSGI middleware around your Flask application. What is inside it is traced, and what is outside it is not.
+
+### What is traced
+
+Your views, `before_request` and `after_request` hooks, error handlers, and extensions that use Flask hooks all run inside Flask's `wsgi_app`, so they are part of every trace. This includes requests that a hook rejects, such as a rate limiter returning `429`. Those appear in the dashboard, with the hook's code in the trace.
+
+A WSGI middleware that you add yourself works like middleware in any WSGI application, and its position decides whether it is traced.
+
+### How middleware ordering works
+
+`init_app` and `add_middleware` wrap `app.wsgi_app`. Each wrap becomes the **outermost** layer, so the last middleware you add runs first. This is the same rule as in FastAPI.
+
+<Tabs>
+   <Tab title="Add Traceveil last (recommended)">
+      Traceveil becomes the outermost layer, so it sees every request.
+
+      ```python app.py
+      traceveil = FlaskTraceveil(store, trace_roots=[...])
+
+      app.wsgi_app = RateLimitMiddleware(  # your own WSGI middleware
+          app.wsgi_app,
+          skip_paths=traceveil.bypass_traceveil,
+      )
+
+      traceveil.init_app(app, enabled=True, before_request=[require_dashboard_auth])  # last
+      ```
+
+      Requests stopped by your WSGI middleware appear in the dashboard, and the middleware code is part of the trace when its file is under `trace_roots`.
+   </Tab>
+
+   <Tab title="Add Traceveil first">
+      Your WSGI middleware wraps Traceveil.
+
+      ```python app.py
+      traceveil.init_app(app, enabled=True, before_request=[require_dashboard_auth])  # first
+
+      app.wsgi_app = RateLimitMiddleware(
+          app.wsgi_app,
+          skip_paths=traceveil.bypass_traceveil,
+      )
+      ```
+
+      A request stopped by the outer middleware never reaches Traceveil, so it is never traced.
+   </Tab>
+</Tabs>
+
+<Note>
+   Create the `FlaskTraceveil` instance before your other middleware, so you can pass `traceveil.bypass_traceveil` to them. Creating it does not change the order.
+</Note>
+
+<Card title="Use case: find out why a request never reached your endpoint" icon="route" href="/use-cases#find-out-why-a-request-never-reached-your-endpoint">
+   See how adding Traceveil last lets you inspect requests that your middleware rejected.
+</Card>
+
+### Skip Traceveil routes in your own hooks
+
+Traceveil's dashboard and API are ordinary Flask routes, so your application-level hooks also run for them. Hooks such as rate limiting or authentication usually should not process those requests.
+
+`traceveil.bypass_traceveil(path)` returns `True` for paths that belong to Traceveil. Call it at the start of the hook:
+
+```python app.py
+@app.before_request
+def rate_limit():
+    if traceveil.bypass_traceveil(request.path):
+        return None  # Traceveil's own routes
+
+    # ... apply rate limiting here ...
+```
+
+For a WSGI middleware, check the path from the `environ`:
+
+```python middleware.py
+from werkzeug.wsgi import get_path_info
+
+class RateLimitMiddleware:
+    def __init__(self, app, skip_paths=lambda _: False):
+        self.app = app
+        self.skip_paths = skip_paths
+
+    def __call__(self, environ, start_response):
+        if self.skip_paths(get_path_info(environ)):
+            return self.app(environ, start_response)
+
+        # ... apply rate limiting here ...
+        return self.app(environ, start_response)
+```
+
+<Note>
+   `bypass_traceveil` is always available, even when `init_app(..., enabled=False)` is used. Your hooks can recognize the reserved prefix consistently across environments.
+</Note>
+
+## What to know
+
+* **Unhandled exceptions** are recorded. Flask turns them into a `500` response, and Traceveil stores the exception with the trace. Errors raised with `abort(404)` are traced without an exception.
+* **Streamed responses.** Traceveil traces the work done before your view returns. If a view returns a generator that produces its body afterwards, that code is not traced.
+* **Trace saving.** WSGI sends the response when the application returns, so Traceveil saves each trace just before the response goes out. This adds a small delay to traced requests, which is acceptable in development.
+* **Async views.** Flask runs `async def` views in a separate thread, and requires the `flask[async]` extra to do so.
+
+## Start your application
+
+Start your Flask application with:
+
+```bash
+flask run --debug
+```
+
+Send a request to one of your application endpoints.
+
+When `add_trace_id_header=True`, traced responses include an `x-trace-id` header containing the ID of the captured trace.
+
+When Traceveil is enabled, `init_app` prints the dashboard URL, the API URL, and, for relative SQLite database paths, a reminder to add the database file to `.gitignore`.
+
+## Open the Traceveil dashboard
+
+The Traceveil dashboard is available at:
+
+```http
+http://127.0.0.1:5000/traceveil
+```
+
+The dashboard lists your captured requests. Click a request to open its execution events in a detail panel.
+
+Traceveil's API is available under:
+
+```http
+/traceveil/api
+```
+
+If you changed `prefix`, use your custom prefix instead. If you protected the dashboard with Basic authentication, your browser asks for the username and password.
