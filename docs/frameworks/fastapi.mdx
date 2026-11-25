@@ -361,7 +361,7 @@ Traceveil traces what runs **inside** its own middleware. Anything outside it ru
         Your other middleware wraps Traceveil.
 
         ```python main.py
-        traceveil.init_app(app, enabled=True, dependencies=[Depends(require_dashboard_auth)])  # first
+        traceveil.init_app(app, enabled=True, dependencies=[Depends(require_admin)])  # first
 
         app.add_middleware(
             RateLimitMiddleware,

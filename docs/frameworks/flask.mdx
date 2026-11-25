@@ -1,9 +1,11 @@
 ---
 title: Flask
-description: Integrate Traceveil with Flask applications, with a protected dashboard and API, request sampling, middleware ordering, and trace ID response headers.
+description: Integrate Traceveil with synchronous and asynchronous Flask applications, with a protected dashboard and API, request sampling, middleware ordering, and trace ID response headers.
 ---
 
 import TraceStore from "/shared/trace-store.mdx";
+
+Traceveil supports tracing both **synchronous and asynchronous Flask views**.
 
 Traceveil traces the execution of your Flask views, hooks, and helper functions for each request, and shows the traces in a dashboard.
 
@@ -69,7 +71,7 @@ traceveil = FlaskTraceveil(
 traceveil.init_app(
     app,
     enabled=True,
-    before_request=[require_dashboard_auth],  # see the example application
+    before_request=[require_admin],  # see the example application
 )
 ```
 
@@ -270,46 +272,18 @@ If you have used the FastAPI integration, the Flask one works the same way, with
 </ParamField>
 
 <ParamField path="before_request" type="Sequence[Callable]" default="None">
-   Functions that run before every Traceveil dashboard and API route. Use them to protect Traceveil's debugging interface with your application's authentication.
+   Functions that run before every Traceveil dashboard and API route.
+
+   Use this to protect Traceveil's debugging interface with your application's authentication. For a complete example that uses HTTP Basic authentication, see the [example application](https://github.com/Traceveil/Traceveil/blob/main/examples/flask_app.py).
 
    Each function takes no arguments. Return `None` to allow the request, or return a response (or call `abort`) to stop it.
 
    ```python app.py
-   import secrets
-
-   from flask import Response, request
-
-
-   def require_dashboard_auth():
-       auth = request.authorization
-       username = settings.TRACEVEIL_DASHBOARD_USERNAME or ""
-       password = settings.TRACEVEIL_DASHBOARD_PASSWORD or ""
-
-       ok = (
-           auth is not None
-           and auth.type == "basic"
-           and secrets.compare_digest((auth.username or "").encode(), username.encode())
-           & secrets.compare_digest((auth.password or "").encode(), password.encode())
-       )
-
-       if not (username and password and ok):
-           return Response(
-               "Unauthorized", 401, {"WWW-Authenticate": 'Basic realm="Traceveil"'}
-           )
-
-
-   traceveil.init_app(app, enabled=True, before_request=[require_dashboard_auth])
+   traceveil.init_app(app, before_request=[require_admin])
    ```
 
-   This example is written to be safe:
-
-   * **It fails closed.** If the username or password is not configured, every request is rejected.
-   * **It compares in constant time** and encodes to bytes, so non-ASCII credentials return `401` instead of an error.
-
-   A browser can't send custom headers when you open the dashboard, so use HTTP Basic authentication or your existing session authentication rather than an API-key header.
-
    <Warning>
-      The dashboard and API expose captured debugging information, including request data and local variables. Never leave them reachable by untrusted users. Basic authentication sends credentials with every request, so only use it over HTTPS outside local development.
+      The Traceveil dashboard and API expose captured debugging information and should not be accessible to untrusted users.
    </Warning>
 
 </ParamField>
@@ -320,7 +294,7 @@ If you have used the FastAPI integration, the Flask one works the same way, with
 
 ```python app.py
 app.register_blueprint(
-    traceveil.create_blueprint(before_request=[require_dashboard_auth]),
+    traceveil.create_blueprint(before_request=[require_admin]),
     url_prefix=traceveil.prefix,
 )
 traceveil.add_middleware(app)
@@ -361,7 +335,7 @@ A WSGI middleware that you add yourself works like middleware in any WSGI applic
           skip_paths=traceveil.bypass_traceveil,
       )
 
-      traceveil.init_app(app, enabled=True, before_request=[require_dashboard_auth])  # last
+      traceveil.init_app(app, enabled=True, before_request=[require_admin])  # last
       ```
 
       Requests stopped by your WSGI middleware appear in the dashboard, and the middleware code is part of the trace when its file is under `trace_roots`.
@@ -371,7 +345,7 @@ A WSGI middleware that you add yourself works like middleware in any WSGI applic
       Your WSGI middleware wraps Traceveil.
 
       ```python app.py
-      traceveil.init_app(app, enabled=True, before_request=[require_dashboard_auth])  # first
+      traceveil.init_app(app, enabled=True, before_request=[require_admin])  # first
 
       app.wsgi_app = RateLimitMiddleware(
           app.wsgi_app,

@@ -21,8 +21,21 @@ store = TraceStore(
 
 def require_dashboard_auth():
     auth = request.authorization
+
+    # Prompt immediately if browser hasn't sent Basic credentials yet
+    if not auth or auth.type != "basic":
+        return Response(
+            "Authentication required",
+            401,
+            {"WWW-Authenticate": 'Basic realm="Traceveil"'},
+        )
+
     username = settings.TRACEVEIL_DASHBOARD_USERNAME or ""
-    password = settings.TRACEVEIL_DASHBOARD_PASSWORD or ""
+    password = (
+        settings.TRACEVEIL_DASHBOARD_PASSWORD.get_secret_value()
+        if settings.TRACEVEIL_DASHBOARD_PASSWORD
+        else ""
+    )
 
     ok = (
         auth is not None
@@ -36,6 +49,8 @@ def require_dashboard_auth():
             "Unauthorized", 401, {"WWW-Authenticate": 'Basic realm="Traceveil"'}
         )
 
+    return None
+
 
 traceveil = FlaskTraceveil(
     store,
@@ -43,7 +58,9 @@ traceveil = FlaskTraceveil(
     add_trace_id_header=True,
 )
 
-traceveil.init_app(app, enabled=True, before_request=[require_dashboard_auth])
+traceveil.init_app(
+    app, enabled=settings.TRACEVEIL_ENABLED, before_request=[require_dashboard_auth]
+)
 
 
 @app.get("/")
