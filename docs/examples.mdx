@@ -6,7 +6,7 @@ description: Two worked examples that show what Traceveil captures, including ci
 These examples come from the Traceveil example application. Each one shows the code, the request to send, and what to look for in the dashboard.
 
 <Note>
-    The examples use **FastAPI** as the web framework, because it is the framework Traceveil currently supports. The traces you see here describe what your own application code did, so the same ideas apply to any code that runs during a request.
+    The examples use **FastAPI** as the web framework. The traces you see here describe what your own application code did, so the same ideas apply to any code that runs during a request.
 </Note>
 
 ## Run the examples
@@ -14,8 +14,8 @@ These examples come from the Traceveil example application. Each one shows the c
 From the repository root:
 
 ```bash
-cd examples
-./scripts/start_app.sh
+cd examples/
+uv run fastapi dev fastapi_app.py
 ```
 
 Then open the dashboard at `/traceveil`. If you protected it with the example's Basic authentication, log in with the credentials from your `.env` file.
