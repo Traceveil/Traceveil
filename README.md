@@ -127,8 +127,8 @@ Traceveil includes an example application in the `examples` directory.
 From the repository root:
 
 ```bash
-cd examples
-./scripts/start_app.sh
+cd examples/
+uv run fastapi dev fastapi_app.py
 ```
 
 Follow the output from the script to access the example application and Traceveil dashboard.

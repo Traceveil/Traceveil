@@ -270,7 +270,7 @@ traceveil.init_app(
 <ParamField path="dependencies" type="Sequence[Depends]" default="None">
     FastAPI dependencies applied to the Traceveil dashboard and API routes.
 
-    Use this to protect Traceveil's debugging interface with your application's authentication. For a complete example that uses HTTP Basic authentication, see the [example application](https://github.com/Traceveil/Traceveil/blob/main/examples/main.py).
+    Use this to protect Traceveil's debugging interface with your application's authentication. For a complete example that uses HTTP Basic authentication, see the [example application](https://github.com/Traceveil/Traceveil/blob/main/examples/fastapi_app.py).
 
     ```python main.py
     from fastapi import Depends
@@ -361,7 +361,7 @@ Traceveil traces what runs **inside** its own middleware. Anything outside it ru
         Your other middleware wraps Traceveil.
 
         ```python main.py
-        traceveil.init_app(app, enabled=True, dependencies=[Depends(require_dashboard_auth)])  # first
+        traceveil.init_app(app, enabled=True, dependencies=[Depends(require_admin)])  # first
 
         app.add_middleware(
             RateLimitMiddleware,
@@ -479,7 +479,7 @@ will bypass the rate-limiting middleware.
     Bypassing only skips **your** middleware for Traceveil's routes. It does not protect them. If your authentication middleware skips these paths, the dashboard and API are protected only by the `dependencies` you pass to `init_app`, so always set them.
 </Warning>
 
-<Card title="Example middleware" icon="github" href="https://github.com/Traceveil/Traceveil/blob/main/examples/middlewares.py">
+<Card title="Example middleware" icon="github" href="https://github.com/Traceveil/Traceveil/blob/main/examples/app/middlewares.py">
     See a complete rate-limiting middleware that uses `bypass_traceveil` in the example application.
 </Card>
 

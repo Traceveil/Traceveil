@@ -112,7 +112,7 @@ Traceveil is designed for development environments where detailed execution data
 
 * **Your own storage:** traces are stored in a database you choose and encrypted at rest. Nothing is sent to an external service.
 * **Capture controls:** use `ignore_paths`, `sample`, and `capture_globals` to decide what is recorded, and known-sensitive values are redacted.
-* **Protected dashboard:** require authentication with `dependencies`, and enable Traceveil per environment with `enabled`. See the [example application](https://github.com/Traceveil/Traceveil/blob/main/examples/main.py).
+* **Protected dashboard:** require authentication with `dependencies`, and enable Traceveil per environment with `enabled`. See the [example application](https://github.com/Traceveil/Traceveil/blob/main/examples/fastapi_app.py).
 
 <Warning>
     Traces can contain request data and local variables. Keep Traceveil disabled in production unless you have reviewed what it captures.

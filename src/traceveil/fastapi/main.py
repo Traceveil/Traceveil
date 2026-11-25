@@ -1,37 +1,21 @@
 from __future__ import annotations
 
-import re
-import weakref
 from collections.abc import Callable, Sequence
-from pathlib import Path, PurePosixPath, PureWindowsPath
-from typing import Literal
 
 from fastapi import APIRouter, FastAPI
 from fastapi.params import Depends
 from fastapi.responses import HTMLResponse
-from pydantic import BaseModel, Field
-from sqlalchemy import make_url
 from starlette.types import Scope
 
+from traceveil.core import IgnoredPath, TraceveilCore
 from traceveil.fastapi.middleware import ASGITracingMiddleware
 from traceveil.fastapi.traces_api import TraceveilAPI
 from traceveil.store import TraceStore
-from traceveil.tracer import RequestTracer
 
-VALID_METHODS = Literal["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD", "*"]
-
-
-class IgnoredPath(BaseModel):
-    path: str | None = Field(
-        default=None, description="The path to ignore for tracing."
-    )
-    methods: set[VALID_METHODS] = Field(
-        default={"*"},
-        description="HTTP methods to ignore. '*' matches all methods.",
-    )
+__all__ = ["FastAPITraceveil", "IgnoredPath"]
 
 
-class FastAPITraceveil:
+class FastAPITraceveil(TraceveilCore):
     """FastAPI integration for Traceveil request tracing.
 
     Provides a dashboard/API router, a tracing middleware, and ``init_app``
@@ -65,34 +49,17 @@ class FastAPITraceveil:
             add_trace_id_header: Add an ``x-trace-id`` header to traced responses.
         """
 
-        self.store = store
-        self.prefix = "/" + prefix.strip("/")
-
-        if self.prefix == "/":
-            raise ValueError("prefix must not be the root path")
-
-        self._initialized_apps: weakref.WeakSet[FastAPI] = weakref.WeakSet()
-        self._middleware_apps: weakref.WeakSet[FastAPI] = weakref.WeakSet()
-
-        self.tracer = RequestTracer(
-            trace_roots,
+        super().__init__(
+            store,
+            trace_roots=trace_roots,
+            prefix=prefix,
+            ignore_paths=ignore_paths,
             capture_lines=capture_lines,
             capture_globals=capture_globals,
             max_events=max_events,
+            add_trace_id_header=add_trace_id_header,
         )
         self.sample = sample
-        self.add_trace_id_header = add_trace_id_header
-        self._reserved = re.compile(rf"^{re.escape(self.prefix)}(?:/.*)?$")
-
-        self.ignore_paths: dict[str, set[VALID_METHODS]] = {}
-        for rule in ignore_paths or []:
-            if rule.path is None:
-                continue
-
-            self.ignore_paths.setdefault(rule.path, set()).update(rule.methods)
-
-        self.api_base_url = f"{self.prefix}/api"
-        self._dashboard_html = self._load_dashboard_html(api_base_url=self.api_base_url)
 
     # Building blocks
     def create_router(
@@ -147,17 +114,7 @@ class FastAPITraceveil:
             raise RuntimeError("Traceveil middleware is already added to this app.")
 
         def sample_excluding_self(scope: Scope) -> bool:
-            path = scope.get("path", "").strip()
-            method = scope.get("method", "").upper().strip()
-
-            if self.bypass_traceveil(path):
-                return False
-
-            ignored_methods = self.ignore_paths.get(path, None)
-
-            if ignored_methods and (
-                "*" in ignored_methods or method in ignored_methods
-            ):
+            if self.should_skip(scope.get("path", ""), scope.get("method", "")):
                 return False
 
             return self.sample(scope)
@@ -209,74 +166,3 @@ class FastAPITraceveil:
         self._initialized_apps.add(app)
 
         self._print_installation_info()  # only after everything succeeded
-
-    def bypass_traceveil(self, path: str) -> bool:
-        """Return True if ``path`` belongs to Traceveil (``prefix``).
-
-        Use it in your own global middleware (rate limiting, auth, logging)
-        to skip Traceveil routes.
-
-        See example at: https://github.com/Traceveil/Traceveil/blob/main/examples/middlewares.py
-        """
-
-        return bool(self._reserved.match(path))
-
-    def _load_dashboard_html(self, api_base_url: str) -> str:
-        """Load and prepare the Traceveil dashboard HTML."""
-        project_root = Path(__file__).resolve().parents[1]
-        html_path = project_root / "ui" / "index.html"
-
-        html = html_path.read_text(encoding="utf-8")
-
-        return html.replace("{{API_BASE_URL}}", api_base_url)
-
-    @staticmethod
-    def _sqlite_gitignore_path(db_url: str) -> str | None:
-        """Return the SQLite file path worth gitignoring, or None."""
-        try:
-            url = make_url(db_url)
-        except Exception:  # noqa: BLE001
-            return None
-
-        if url.get_backend_name() != "sqlite":
-            return None
-
-        database = url.database  # None or ":memory:" for in-memory databases
-        if not database or database == ":memory:":
-            return None
-
-        # URI form: sqlite:///file:app.db?uri=true
-        if database.startswith("file:"):
-            database = database.removeprefix("file:").split("?", 1)[0]
-            if not database or database.startswith(":memory:"):
-                return None
-
-        # Absolute paths usually live outside the repo, so .gitignore hint is useless
-        if (
-            PurePosixPath(database).is_absolute()
-            or PureWindowsPath(database).is_absolute()
-        ):
-            return None
-
-        return database
-
-    def _print_installation_info(self) -> None:
-        """Print Traceveil installation information."""
-
-        sqlite_path = self._sqlite_gitignore_path(self.store.db_url)
-
-        lines = [
-            "\n",
-            "\033[1;36m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m\n",
-            "\033[1;36m  🔍 Traceveil\033[0m\n",
-            "\033[1;36m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m\n",
-            f"\033[1;32m  UI    \033[0m {self.prefix}\n",
-            f"\033[1;33m  API   \033[0m {self.api_base_url}\n",
-            f"\033[1;33m  Reserved Prefix \033[0m {self.prefix}/*\n",
-            f"\033[1;31m  ⚠  Add to .gitignore: \033[0m {sqlite_path}\n"
-            if sqlite_path
-            else "",
-            "\033[1;36m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m\n",
-        ]
-
-        print("".join(lines))

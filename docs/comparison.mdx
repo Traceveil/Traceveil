@@ -15,7 +15,7 @@ Traceveil sits between application observability, Python execution tracing, and 
 | **Honeycomb and Datadog**             | Hosted observability platforms for searching telemetry, monitoring services, creating dashboards, and detecting production issues.                                                             | Traceveil stores traces in a database you configure (SQLite or PostgreSQL) with encryption at rest, and is intended for inspecting application behavior during development.                                                                                                                                        |
 | **Pydantic Logfire**                  | Observability for Python and FastAPI applications, including request timing, validation, database activity, logs, and OpenTelemetry-compatible telemetry.                                      | Traceveil provides lower-level execution events and captured program state rather than primarily application and service telemetry.                                                                                                                                                                                |
 | **VizTracer**                         | A Python execution profiler that records function activity and generates timelines and visualizations for performance analysis.                                                                | Traceveil scopes execution data to web requests and provides request middleware, trace storage, redaction, and trace inspection APIs.                                                                                                                                                                              |
-| **PyTrace and time-travel debuggers** | Debugging and replay workflows that let developers inspect previous program states and understand how variables changed over time.                                                             | Traceveil is request-oriented and integrates with FastAPI instead of acting as a general-purpose debugger or replay environment.                                                                                                                                                                                   |
+| **PyTrace and time-travel debuggers** | Debugging and replay workflows that let developers inspect previous program states and understand how variables changed over time.                                                             | Traceveil is request-oriented and integrates with FastAPI and Flask instead of acting as a general-purpose debugger or replay environment.                                                                                                                                                                         |
 | **snoop and PySnooper**               | Developer-friendly output showing executed lines, function calls, and local variables, usually through decorators or explicit instrumentation.                                                 | Traceveil enables tracing at the request boundary and persists structured events for later inspection instead of printing debugging output from selected functions.                                                                                                                                                |
 | **bottrace**                          | Structured tracing built around Python's `sys.settrace`, with a command-line-oriented debugging workflow.                                                                                      | Traceveil is built on `sys.monitoring` and adds web framework integration, request context, encrypted persistence, redaction, and trace access APIs.                                                                                                                                                               |
 | **tracesnap**                         | Records line-by-line execution of scripts and of Flask, Django, and FastAPI apps into JSON trace files, with a browser player for stepping through source, variable history, and a call graph. | Traceveil is built on `sys.monitoring`, works through a request middleware, stores traces in a database you configure behind a dashboard, and records branch outcomes (which `if`, `elif`, or `else` ran). tracesnap is a good fit for stepping through a single recorded run, and it also works on plain scripts. |
@@ -54,13 +54,14 @@ Trace data is stored in a database you choose and control. You provide the datab
 Traceveil is installed at the web application boundary:
 
 - FastAPI integration, for both `async def` and regular `def` endpoints
+- Flask integration, for views, hooks, and error handlers
 - Request-aware trace lifecycle
 - Configurable ignored paths
 - Sampling controls for limiting captured requests
 - A protected dashboard and API for inspecting traces
 
 <Note>
-    Flask and Django integrations are planned but not available yet.
+    A Django integration is planned but not available yet.
 </Note>
 
 ## When to use each approach
@@ -73,7 +74,7 @@ Traceveil is installed at the web application boundary:
 - Use **tracesnap** when you want to step through one recorded run, including scripts outside a web request.
 - Use **WatchTrace** for a quick function-level flow graph of a FastAPI request.
 - Use **TraceFox** for a Telescope-style overview of requests, queries, logs, and exceptions.
-- Use **Traceveil** when you need to inspect Python execution and program state for a particular FastAPI request, with encrypted persistence and request-level context.
+- Use **Traceveil** when you need to inspect Python execution and program state for a particular FastAPI or Flask request, with encrypted persistence and request-level context.
 
 <Note>
     Other projects change over time. Check their documentation for their current capabilities.
