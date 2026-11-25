@@ -1,51 +1,16 @@
 from __future__ import annotations
 
-from datetime import datetime
-
 from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel
 
-from traceveil.models import TraceRequest
 from traceveil.store import TraceStore
-
-
-class TraceEventData(BaseModel):
-    seq: int
-    type: str
-    func: str
-    file: str
-    line: int
-    ts_ms: float
-    data: str
-
-
-class TraceResponse(BaseModel):
-    id: str
-    method: str
-    path: str
-    query_string: str
-    remote_addr: str | None
-    started_at: datetime
-    duration_ms: float
-    status_code: int | None
-    exception: str | None
-    event_count: int
-    truncated: bool
-
-
-class TraceDetailResponse(BaseModel):
-    request: TraceResponse
-    events: list[TraceEventData]
-
-
-class DeleteAllTracesResponse(BaseModel):
-    deleted: bool
-    count: int
-
-
-class DeleteTraceResponse(BaseModel):
-    deleted: bool
-    request_id: str
+from traceveil.types import (
+    DeleteAllTracesResponse,
+    DeleteTraceResponse,
+    TraceDetailResponse,
+    TraceResponse,
+    to_trace_detail,
+    to_trace_response,
+)
 
 
 class TraceveilAPI:
@@ -53,22 +18,6 @@ class TraceveilAPI:
         self.store = store
         self.router = APIRouter()
         self._register_routes()
-
-    @staticmethod
-    def _prepare_trace_response(request: TraceRequest) -> TraceResponse:
-        return TraceResponse(
-            id=request.id,
-            method=request.method,
-            path=request.path,
-            query_string=request.query_string,
-            remote_addr=request.remote_addr,
-            started_at=request.started_at,
-            duration_ms=request.duration_ms,
-            status_code=request.status_code,
-            exception=request.exception,
-            event_count=request.event_count,
-            truncated=request.truncated,
-        )
 
     def _register_routes(self) -> None:
         self.router.add_api_route(
@@ -121,7 +70,7 @@ class TraceveilAPI:
 
         requests = self.store.get_requests(limit=limit, q=q)
 
-        return [self._prepare_trace_response(request) for request in requests]
+        return [to_trace_response(request) for request in requests]
 
     def delete_all_traces(self) -> DeleteAllTracesResponse:
         """Delete all captured request traces."""
@@ -141,21 +90,7 @@ class TraceveilAPI:
 
         events = self.store.get_events(request_id)
 
-        return TraceDetailResponse(
-            request=self._prepare_trace_response(request),
-            events=[
-                TraceEventData(
-                    seq=event.seq,
-                    type=event.type,
-                    func=event.func,
-                    file=event.file,
-                    line=event.line,
-                    ts_ms=event.ts_ms,
-                    data=event.data,
-                )
-                for event in events
-            ],
-        )
+        return to_trace_detail(request=to_trace_response(request), events=events)
 
     def delete_trace(self, request_id: str) -> DeleteTraceResponse:
         """Delete a captured request trace by ID."""
