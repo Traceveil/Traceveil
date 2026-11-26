@@ -1,5 +1,5 @@
 <div align="center">
-<img src="docs/logo/dark.svg" alt="Traceveil" width="450">
+<img src="docs/logo/dark.svg" alt="Traceveil" width="550">
 
 ### Per-request execution tracing for Python web applications
 
@@ -33,23 +33,35 @@ Traceveil uses Python's `sys.monitoring` API and supports both **synchronous and
 
 ## Installation
 
-Install Traceveil:
+Install Traceveil with the extra for your framework:
 
 ```bash
-pip install traceveil
-```
-
-For FastAPI:
-
-```bash
-pip install "traceveil[fastapi]"
+pip install "traceveil[fastapi]"   # FastAPI
+pip install "traceveil[flask]"     # Flask
 ```
 
 With `uv`:
 
 ```bash
 uv add "traceveil[fastapi]"
+uv add "traceveil[flask]"
 ```
+
+### Choosing a database
+
+Traceveil stores traces in a database you choose, through its URL. SQLite works without anything extra. For PostgreSQL or Supabase, add the `postgres` extra to your framework extra:
+
+```bash
+pip install "traceveil[fastapi,postgres]"
+uv add "traceveil[flask,postgres]"
+```
+
+| Extra | Installs |
+| --- | --- |
+| `fastapi` | FastAPI integration |
+| `flask` | Flask integration |
+| `postgres` | PostgreSQL drivers (PostgreSQL and Supabase) |
+| `all` | Everything above |
 
 ## Quick Start
 
@@ -77,6 +89,7 @@ traceveil = FastAPITraceveil(
 traceveil.init_app(
     app,
     dependencies=[Depends(require_admin)],  # your own auth dependency
+    enabled=True,  # By default: False
 )
 ```
 

@@ -48,12 +48,17 @@ class TraceStore:
             if self.engine is not None:
                 return
 
-            engine = create_engine(
-                self.db_url,
-                connect_args={"check_same_thread": False}
-                if self.db_url.startswith("sqlite")
-                else {},
-            )
+            try:
+                engine = create_engine(
+                    self.db_url,
+                    connect_args={"check_same_thread": False}
+                    if self.db_url.startswith("sqlite")
+                    else {},
+                )
+            except ModuleNotFoundError as e:
+                raise ImportError(
+                    'PostgreSQL support needs extra packages. Install them with: pip install "traceveil[postgres]"'
+                ) from e
 
             Base.metadata.create_all(engine)
 
