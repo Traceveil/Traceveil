@@ -3,16 +3,49 @@ name = "traceveil"
 version = "0.1.0"
 description = "Secure request tracing and sensitive data protection for Python applications."
 readme = "README.md"
+requires-python = ">=3.14"
+
 authors = [
     { name = "Nafees", email = "nmadni82@gmail.com" }
 ]
 
-requires-python = ">=3.14"
+license = "MIT"
+license-files = ["LICENSE"]
+
+keywords = [
+    "tracing",
+    "debugging",
+    "fastapi",
+    "flask",
+    "request-tracing",
+    "observability",
+]
+
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Web Environment",
+    "Framework :: FastAPI",
+    "Framework :: Flask",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Software Development :: Debuggers",
+]
+
 dependencies = [
     "cryptography>=42.0",
     "pydantic>=2.0",
     "sqlalchemy>=2.0",
 ]
+
+[project.urls]
+Homepage = "https://github.com/Traceveil/Traceveil"
+Documentation = "https://traceveil.mintlify.site"
+Repository = "https://github.com/Traceveil/Traceveil"
+Issues = "https://github.com/Traceveil/Traceveil/issues"
+Changelog = "https://github.com/Traceveil/Traceveil/releases"
 
 [project.optional-dependencies]
 fastapi = ["fastapi>=0.100"]
