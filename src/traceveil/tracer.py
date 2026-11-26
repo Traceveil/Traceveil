@@ -411,7 +411,8 @@ class RequestTracer:
     """Trace Python application execution for the current request.
 
     Uses :mod:`sys.monitoring` (`PEP 669
-    <https://peps.python.org/pep-0669/>`_, added in Python 3.12) to
+    <https://peps.python.org/pep-0669/>`_, added in Python 3.12; see the `sys.monitoring documentation
+    <https://docs.python.org/3/library/sys.monitoring.html#module-sys.monitoring>`_) to
     capture function calls, source-line execution, local and global
     state changes, branch outcomes, return values, and exceptions.
 
@@ -576,6 +577,8 @@ class RequestTracer:
         per-code-object -- and every callback registered under this
         tool id in one call. ``free_tool_id`` then releases the id so
         another tool may claim it.
+
+        docs: https://docs.python.org/3/library/sys.monitoring.html#sys.monitoring.free_tool_id
         """
         sys.monitoring.clear_tool_id(self._tool_id)
         sys.monitoring.free_tool_id(self._tool_id)
