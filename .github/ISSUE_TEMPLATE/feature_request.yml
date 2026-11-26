@@ -1,0 +1,63 @@
+name: Feature request
+description: Suggest an improvement or a new capability
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the suggestion. Describing the problem you want to solve helps us more than describing a solution.
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you open this issue
+      options:
+        - label: I searched the existing issues and did not find this request.
+          required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem are you trying to solve?
+      description: Describe the situation where Traceveil does not help you today.
+      placeholder: When I debug ..., I cannot see ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would you like Traceveil to do?
+      description: Describe the behavior you want. An example of the API or the dashboard you imagine is welcome.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you considered
+      description: Other tools, workarounds, or designs, and why they do not work for you.
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Which part does this concern?
+      options:
+        - FastAPI integration
+        - Flask integration
+        - Another framework
+        - Dashboard
+        - Trace API
+        - Storage or database
+        - Redaction or encryption
+        - Documentation
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: additional
+    attributes:
+      label: Anything else?
+      description: Links, screenshots, or context.

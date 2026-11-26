@@ -1,0 +1,185 @@
+name: Bug report
+description: Something in Traceveil does not work as expected
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug. The more detail you give, the faster we can reproduce and fix it.
+
+        **Traces can contain sensitive data.** Remove passwords, tokens, personal data, and internal URLs from everything you paste or attach. To report a security problem, do not open an issue. Use the "Report a vulnerability" link on the issue chooser page instead.
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you open this issue
+      options:
+        - label: I searched the existing issues and did not find this problem.
+          required: true
+        - label: I am using the latest release of Traceveil, or I say below which version I use.
+          required: true
+        - label: I removed secrets and personal data from everything I included.
+          required: true
+
+  - type: input
+    id: traceveil_version
+    attributes:
+      label: Traceveil version
+      description: Run `pip show traceveil` (or `uv pip show traceveil`).
+      placeholder: "0.1.0"
+    validations:
+      required: true
+
+  - type: input
+    id: python_version
+    attributes:
+      label: Python version
+      description: Run `python --version`.
+      placeholder: "3.14.0"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: integration
+    attributes:
+      label: Which integration are you using?
+      options:
+        - FastAPI
+        - Flask
+        - Both
+        - Neither (core, store, or dashboard only)
+    validations:
+      required: true
+
+  - type: input
+    id: framework_version
+    attributes:
+      label: FastAPI or Flask version
+      description: Run `pip show fastapi` or `pip show flask`. Add the Starlette or Werkzeug version if you know it.
+      placeholder: "FastAPI 0.165.0"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: database
+    attributes:
+      label: Database
+      description: The kind of database in your `database_url`.
+      options:
+        - SQLite
+        - PostgreSQL
+        - Supabase
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      placeholder: "Ubuntu 24.04, macOS 15, Windows 11"
+    validations:
+      required: true
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment details (optional)
+      description: |
+        Paste the output of this command. It prints the versions of the packages that matter most.
+      placeholder: |
+        python -c "import sys, importlib.metadata as m
+        print(sys.version)
+        for p in ('traceveil', 'fastapi', 'starlette', 'flask', 'werkzeug', 'sqlalchemy', 'pydantic', 'cryptography'):
+            try: print(p, m.version(p))
+            except m.PackageNotFoundError: pass"
+      render: shell
+
+  - type: textarea
+    id: what_happened
+    attributes:
+      label: What happened?
+      description: Describe the bug. What did you see, and how is that different from what you expected?
+      placeholder: When I request `/checkout`, the trace shows ... but I expected ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Numbered steps that someone else can follow, starting from a new environment.
+      placeholder: |
+        1. Install `traceveil[fastapi]`
+        2. Create the app from the example below
+        3. Run `fastapi dev app.py`
+        4. Send `curl http://127.0.0.1:8000/checkout`
+        5. Open the dashboard at `/traceveil`
+    validations:
+      required: true
+
+  - type: textarea
+    id: example
+    attributes:
+      label: Minimal example
+      description: |
+        The smallest complete application that shows the problem. Include how you create the `TraceStore` and how you call `init_app`, and replace real secrets with placeholders.
+      render: python
+      placeholder: |
+        import os
+
+        from fastapi import FastAPI
+
+        from traceveil import TraceStore
+        from traceveil.fastapi import FastAPITraceveil
+
+        app = FastAPI()
+        store = TraceStore(trace_encryption_key="...", database_url="sqlite:///traceveil.db")
+        traceveil = FastAPITraceveil(store, trace_roots=[os.path.dirname(__file__)])
+        traceveil.init_app(app, enabled=True)
+
+
+        @app.get("/checkout")
+        def checkout():
+            ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What should have happened?
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: What happened instead? Include the HTTP status and the response if it is relevant.
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Error messages and traceback
+      description: Paste the full traceback or log output. Do not shorten it.
+      render: shell
+
+  - type: textarea
+    id: trace
+    attributes:
+      label: Trace file or screenshot (optional)
+      description: |
+        If the problem is in what the dashboard shows, open the trace, click **Download JSON**, and drag the file here. You can leave out locals, globals, the query string, and the client address in the download dialog. A screenshot of the trace also helps.
+
+        Review the file before you upload it. Exported files are not encrypted.
+
+  - type: textarea
+    id: additional
+    attributes:
+      label: Anything else?
+      description: Settings such as `sample`, `ignore_paths`, `capture_lines`, or `max_events`, other middleware, and whether this worked in an earlier version.
