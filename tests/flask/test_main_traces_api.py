@@ -7,7 +7,7 @@ import pytest
 from flask import Flask, abort, request
 
 from traceveil.context import current_buffer
-from traceveil.integrations import FlaskTraceveil, IgnoredPath
+from traceveil.flask import FlaskTraceveil, IgnoredPath
 from traceveil.store import TraceStore
 
 if TYPE_CHECKING:

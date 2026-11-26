@@ -13,7 +13,7 @@ if TYPE_CHECKING:
     from traceveil import TraceStore
 
 from traceveil.context import current_buffer
-from traceveil.integrations import FastAPITraceveil, IgnoredPath
+from traceveil.fastapi import FastAPITraceveil, IgnoredPath
 
 FERNET_KEY = Fernet.generate_key().decode()  # type: ignore
 

@@ -7,7 +7,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from traceveil.context import current_buffer
-from traceveil.integrations.fastapi.middleware import (
+from traceveil.fastapi.middleware import (
     ASGITracingMiddleware,
 )
 

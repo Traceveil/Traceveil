@@ -7,12 +7,12 @@ from fastapi.params import Depends
 from fastapi.responses import HTMLResponse
 from starlette.types import Scope
 
-from traceveil.integrations.core import IgnoredPath, TraceveilCore
-from traceveil.integrations.fastapi.middleware import ASGITracingMiddleware
-from traceveil.integrations.fastapi.traces_api import TraceveilAPI
+from traceveil.core import IgnoredPath, TraceveilCore
+from traceveil.fastapi.middleware import ASGITracingMiddleware
+from traceveil.fastapi.traces_api import TraceveilAPI
 from traceveil.store import TraceStore
 
-__all__ = ["FastAPITraceveil"]
+__all__ = ["FastAPITraceveil", "IgnoredPath"]
 
 
 class FastAPITraceveil(TraceveilCore):

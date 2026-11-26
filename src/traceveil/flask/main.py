@@ -7,15 +7,15 @@ from flask import Blueprint, Flask, Response
 from flask.signals import got_request_exception
 from werkzeug.wsgi import get_path_info
 
-from traceveil.integrations.core import IgnoredPath, TraceveilCore
-from traceveil.integrations.flask.middleware import (
+from traceveil.core import IgnoredPath, TraceveilCore
+from traceveil.flask.middleware import (
     WSGITracingMiddleware,
     record_unhandled_exception,
 )
-from traceveil.integrations.flask.traces_api import register_trace_routes
+from traceveil.flask.traces_api import register_trace_routes
 from traceveil.store import TraceStore
 
-__all__ = ["FlaskTraceveil"]
+__all__ = ["FlaskTraceveil", "IgnoredPath"]
 
 
 class FlaskTraceveil(TraceveilCore):
