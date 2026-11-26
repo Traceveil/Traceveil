@@ -5,14 +5,14 @@ import json
 from flask import Blueprint, Response, request
 from pydantic import TypeAdapter
 
-from traceveil.integrations.types import (
+from traceveil.store import TraceStore
+from traceveil.types import (
     DeleteAllTracesResponse,
     DeleteTraceResponse,
     TraceResponse,
     to_trace_detail,
     to_trace_response,
 )
-from traceveil.store import TraceStore
 
 _trace_list = TypeAdapter(list[TraceResponse])
 

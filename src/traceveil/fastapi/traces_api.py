@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, Query
 
-from traceveil.integrations.types import (
+from traceveil.store import TraceStore
+from traceveil.types import (
     DeleteAllTracesResponse,
     DeleteTraceResponse,
     TraceDetailResponse,
@@ -10,7 +11,6 @@ from traceveil.integrations.types import (
     to_trace_detail,
     to_trace_response,
 )
-from traceveil.store import TraceStore
 
 
 class TraceveilAPI:

@@ -6,7 +6,7 @@ from config import get_settings
 from flask import Flask, Response, request
 
 from traceveil import TraceStore
-from traceveil.integrations import FlaskTraceveil
+from traceveil.flask import FlaskTraceveil
 
 app = Flask(__name__)
 
