@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta
-from typing import Any
 
 from flask import Blueprint, Response, request
 from pydantic import TypeAdapter
@@ -25,47 +23,6 @@ def _json(body: str, status: int = 200) -> Response:
 
 def _error(detail: str, status: int) -> Response:
     return _json(json.dumps({"detail": detail}), status)
-
-
-def _iso(value: Any) -> Any:
-    """Format datetimes the way the FastAPI integration does (UTC as ``Z``)."""
-    if not isinstance(value, datetime):
-        return value
-
-    text = value.isoformat()
-
-    if value.utcoffset() == timedelta(0):
-        text = text.removesuffix("+00:00") + "Z"
-
-    return text
-
-
-def _summary(r: Any) -> dict[str, Any]:
-    return {
-        "id": r.id,
-        "method": r.method,
-        "path": r.path,
-        "query_string": r.query_string,
-        "remote_addr": r.remote_addr,
-        "started_at": _iso(r.started_at),
-        "duration_ms": r.duration_ms,
-        "status_code": r.status_code,
-        "exception": r.exception,
-        "event_count": r.event_count,
-        "truncated": r.truncated,
-    }
-
-
-def _event(e: Any) -> dict[str, Any]:
-    return {
-        "seq": e.seq,
-        "type": e.type,
-        "func": e.func,
-        "file": e.file,
-        "line": e.line,
-        "ts_ms": e.ts_ms,
-        "data": e.data,
-    }
 
 
 def register_trace_routes(bp: Blueprint, store: TraceStore) -> None:

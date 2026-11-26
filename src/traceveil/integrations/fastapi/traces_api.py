@@ -90,7 +90,7 @@ class TraceveilAPI:
 
         events = self.store.get_events(request_id)
 
-        return to_trace_detail(request=to_trace_response(request), events=events)
+        return to_trace_detail(request=request, events=events)
 
     def delete_trace(self, request_id: str) -> DeleteTraceResponse:
         """Delete a captured request trace by ID."""
