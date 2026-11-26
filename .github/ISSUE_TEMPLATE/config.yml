@@ -1,7 +1,7 @@
 blank_issues_enabled: false
 contact_links:
   - name: Report a security vulnerability
-    url: https://github.com/Traceveil/Traceveil/security/advisories/new
+    url: mailto:nmadni82@gmail.com
     about: Traces can contain sensitive data. Please report vulnerabilities privately instead of opening a public issue.
   - name: Documentation
     url: https://traceveil.mintlify.site
