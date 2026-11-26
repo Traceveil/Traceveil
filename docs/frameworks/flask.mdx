@@ -44,7 +44,11 @@ Install the Flask integration using your preferred Python package manager.
 
 </CodeGroup>
 
-<TraceStore/>
+<Note>
+   Using PostgreSQL or Supabase? Add the `postgres` extra, for example `traceveil[flask,postgres]`. SQLite needs nothing extra. See [Create the `TraceStore` instance](#create-the-tracestore-instance).
+</Note>
+
+<TraceStore integration="flask" />
 
 ## Configure Flask
 

@@ -59,6 +59,26 @@ Create one `TraceStore` and pass the same instance to your framework integration
 
 	For Supabase, use the database connection string from your project's settings.
 
+	**SQLite needs nothing extra.** For PostgreSQL or Supabase, install Traceveil with the `postgres` extra, in addition to your framework extra:
+
+	<CodeGroup>
+		```bash pip
+		pip install "traceveil[{integration},postgres]"
+		```
+
+		```bash uv
+		uv add --dev "traceveil[{integration},postgres]"
+		```
+
+		```bash poetry
+		poetry add --group dev "traceveil[{integration},postgres]"
+		```
+	</CodeGroup>
+
+	<Tip>
+		If you see a `ModuleNotFoundError` for `psycopg2` or `psycopg` when the application starts, the `postgres` extra is not installed.
+	</Tip>
+
 	<Info>
 		Make sure the application can reach the database and has permission to create and write tables. For SQLite, it also needs permission to create the file. Relative SQLite paths are created relative to the directory where the application starts.
 	</Info>
