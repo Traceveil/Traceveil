@@ -1,0 +1,177 @@
+---
+title: QA and API testing
+description: How recorded request traces help testers report API bugs with evidence developers can act on, with a worked test case and the research behind it.
+---
+
+Testers find API bugs from the outside. They see a status code and a response body, but not what the code did to produce them. Developers then ask for more detail, and the report goes back and forth.
+
+This page explains where that friction comes from, what the research says about it, and how a Traceveil trace gives a tester evidence from the inside. It ends with a worked test case you can run against the example application.
+
+<Note>
+  Traceveil does not replace a good bug report. It adds the execution evidence that is hard for a tester to collect by hand. It also has limits, listed at the end of this page.
+</Note>
+
+## The difficulty, in the research
+
+These studies are mostly about open-source bug reports and REST API testing. None of them measure Traceveil.
+
+| Difficulty                                      | What the research found                                                                                                                                                         | Source                                                                                                                             |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| Reporters struggle to give what developers need | Steps to reproduce, stack traces, and test cases help developers most, and are the hardest for reporters to provide (466 survey responses).                                     | [Zimmermann et al.](https://research.vu.nl/en/publications/what-makes-a-good-bug-report-2/)                                        |
+| It affects fix time                             | Reproducing steps and stack traces had a significant effect on resolution time in about 70% and 76% of 250 popular GitHub projects. This is an association, not proof of cause. | [Empirical Software Engineering, 2020](https://link.springer.com/10.1007/s10664-020-09882-z)                                       |
+| Bugs cannot be reproduced                       | In 576 non-reproducible reports, missing information and intermittent failures were among 11 factors. Developers closed these bugs or asked for more information.               | [Rahman et al.](https://arxiv.org/pdf/2108.05316)                                                                                  |
+| API testing happens from the outside            | Most studied REST API testing is black-box, against remote services, and black-box API tests more often fail intermittently.                                                    | [Open Problems in Fuzzing RESTful APIs](https://arxiv.org/pdf/2205.05325), [FlakyCatch (arXiv)](https://arxiv.org/html/2603.28452) |
+
+## What a trace adds
+
+Developers keep asking for the same things. This table shows which of them a trace covers, and which stay with the tester.
+
+| What developers ask for   | What a Traceveil trace contains                                                                                                                                           | What the tester still writes                                      |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| Steps to reproduce        | The request method, path, query string, status code, and duration. With `add_trace_id_header=True`, the response carries an `x-trace-id` header that points to its trace. | The numbered steps and the test data.                             |
+| A stack trace             | Exception events with the type, message, and location in each function the exception passed through. Also the calls that led there.                                       | Nothing.                                                          |
+| What actually happened    | Calls, executed lines, branch decisions, argument values, local variables, and return values.                                                                             | The observed response.                                            |
+| What should have happened | Nothing.                                                                                                                                                                  | The requirement or specification the behavior is checked against. |
+| Intermittent failures     | The trace is recorded when the request runs, so the first occurrence is captured, as long as the request was sampled.                                                     | A note on how often it happens.                                   |
+
+A stack trace only exists when something crashes. Some of the most confusing API bugs return `200 OK` with a wrong value, because the code caught an error and carried on. Test case 1 below is one of those.
+
+## Before you start
+
+Traceveil runs inside the application under test, so a developer has to enable it in a **test or staging** environment. Never enable it in production. You need:
+
+* The dashboard URL, for example `http://127.0.0.1:8000/traceveil`, and its credentials. On a shared staging environment, developers need access to the same dashboard.
+* `add_trace_id_header=True` in the Traceveil configuration, so every traced response includes an `x-trace-id` header.
+* A sampling setting that traces the requests you send. The default traces all requests.
+
+## Test case 1: an unknown SKU is rejected
+
+The example application's `/tour/fallback` endpoint catches an error on purpose. This test case treats that behavior as a defect, to show the workflow.
+
+<Card title="View the example code" icon="github" href="https://github.com/Traceveil/Traceveil/blob/main/examples/app/api/tour.py">
+  The `/tour/fallback` and `/tour/invoice` endpoints used in this page are defined in `tour.py`.
+</Card>
+
+| Field                     | Value                                                                                               |
+| ------------------------- | --------------------------------------------------------------------------------------------------- |
+| **ID**                    | TC-01                                                                                               |
+| **Title**                 | Requesting an unknown SKU returns an error                                                          |
+| **Objective**             | Verify that the API rejects an SKU that is not in the catalog, and capture evidence if it does not. |
+| **Requirement (assumed)** | An unknown SKU returns `404` with an error message. It never returns a price.                       |
+| **Preconditions**         | The example application runs with Traceveil enabled. The dashboard is reachable.                    |
+| **Test data**             | Control: `sku=book`. Test: `sku=unknown`.                                                           |
+
+### Steps
+
+1. Send the control request and confirm that it works:
+
+```bash
+curl -i "http://127.0.0.1:8000/tour/fallback?sku=book"
+```
+
+Expected: `200` with a price of `12.0`.
+
+2. Send the test request. Write down the status, the body, and the `x-trace-id` header:
+
+```bash
+curl -i "http://127.0.0.1:8000/tour/fallback?sku=unknown"
+```
+
+3. Compare the response with the requirement.
+4. Open the dashboard and find the trace. Paste the trace ID into the search field, or open `/traceveil#<trace-id>`.
+5. Read the execution tree. Note any exception rows and the lines that run after them.
+6. Share the trace with the developer. Choose one:
+
+* **Shared environment, such as staging.** Copy the `x-trace-id` value from the response header, and put it in the report with the dashboard link. Any developer who can open the dashboard can review the trace from that ID, so you don't need to download anything.
+* **No shared dashboard.** If you ran the application locally, or the developer cannot reach your dashboard, click **Download JSON** and attach the file. Keep source lines, local variables, query string, and return values. Leave out globals and the client address unless the developer needs them.
+
+7. File the bug. The next section has a template.
+
+### Expected and actual result
+
+|              | Result                                         |
+| ------------ | ---------------------------------------------- |
+| **Expected** | `404` with an error message for `sku=unknown`. |
+| **Actual**   | `200` with `{"sku": "unknown", "price": 0.0}`. |
+| **Verdict**  | Fail.                                          |
+
+The response alone cannot explain the wrong price. The trace can. This is the recorded trace of that request, shortened to the relevant events:
+
+```text
+fallback()      tour.py:30   sku='unknown'
+  tour.py:34    try:
+  tour.py:35    price = price_of(sku)
+  price_of()    tour.py:9    sku='unknown'
+    tour.py:10  return PRICES[sku]
+    KeyError    tour.py:10   ('unknown',)
+  KeyError      tour.py:35   ('unknown',)
+  tour.py:36    except KeyError:
+  tour.py:37    price = 0.0
+  tour.py:38    return {"sku": sku, "price": price}
+  return        {'sku': 'unknown', 'price': 0.0}
+```
+
+It shows that `price_of` raised a `KeyError` for the unknown SKU, that `fallback` caught it at `tour.py:36`, and that it then set `price = 0.0`. No error ever reached the client.
+
+### A bug report built from the trace
+
+**Title:** GET `/tour/fallback` returns 200 with price 0.0 for an unknown SKU
+
+**Environment:** staging, build `<version>`
+
+**Steps to reproduce**
+1. Send GET `/tour/fallback?sku=unknown`
+2. Observe the response
+
+**Expected:** 404 with an error message
+**Actual:** 200 `{"sku": "unknown", "price": 0.0}`
+
+**Trace ID:** `<trace-id from the x-trace-id header>`
+**Dashboard:** `https://<staging-host>/traceveil#<trace-id>`
+(If you cannot reach the dashboard, attach `traceveil-<trace-id>.json` and open it
+with "Open trace file".)
+- `price_of()` raises KeyError('unknown') at tour.py:10
+- `fallback()` catches it at tour.py:36 and sets price = 0.0 at tour.py:37
+- The error is not returned to the client
+
+**Requirement:** `<link to the requirement or ticket>`
+
+The developer opens the trace from the ID, or from the attached file, and sees the same execution tree. The report states the observed and expected behavior, the steps, and the exact place in the code, which are the items the research above found developers want most.
+
+## Test case 2: an invalid input returns a server error
+
+| Field                     | Value                                                                                                                                                         |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **ID**                    | TC-02                                                                                                                                                         |
+| **Title**                 | An unknown SKU in an invoice request is rejected cleanly                                                                                                      |
+| **Requirement (assumed)** | `404` or `422` with an error message.                                                                                                                         |
+| **Test**                  | `curl -i "http://127.0.0.1:8000/tour/invoice?skus=nope"` (endpoint in [`tour.py`](https://github.com/Traceveil/Traceveil/blob/main/examples/app/api/tour.py)) |
+| **Expected**              | A client error with a message.                                                                                                                                |
+| **Actual**                | `500 Internal Server Error`.                                                                                                                                  |
+
+Here the client sees only a generic error. The trace of the request records the unhandled exception with its type, message, and the function where it was raised, and shows the status `500`. Attach the downloaded trace file to the bug report in the same way as in TC-01.
+
+## Find out whether it helps your team
+
+The research above says the information matters. It does not say Traceveil will improve your numbers, and this page makes no such claim. To find out, compare a few measures over a sprint with and without traces attached:
+
+* The number of clarification comments per bug report.
+* The time from the report to the developer's first fix attempt.
+* The number of bugs closed as "cannot reproduce".
+
+## Limits
+
+* **It needs access to the application.** Traceveil runs inside the application under test. It cannot trace a third-party API or a black-box service you do not control.
+* **It supports FastAPI and Flask applications.** Other frameworks are not supported yet.
+* **It does not replace steps and expected behavior.** The research ranks them as the most important parts of a report. A trace complements them.
+* **Sharing a trace ID needs the trace to still exist.** The trace stays in the database until someone deletes it, for example with **Delete all**. If your team clears traces regularly, attach the downloaded file instead.
+* **Traces contain application data.** Exported files are not encrypted, and redaction cannot recognize every secret. Review a trace before attaching it to a ticket others can read, and do not capture production traffic.
+* **Tracing adds overhead.** Use it in test and staging environments. Use `sample` and `ignore_paths` to limit what is traced.
+
+## Sources
+
+* Zimmermann, Premraj, Bettenburg, Just, Schröter, Weiss. [What Makes a Good Bug Report?](https://research.vu.nl/en/publications/what-makes-a-good-bug-report-2/) IEEE Transactions on Software Engineering, 2010.
+* [The significance of bug report elements.](https://link.springer.com/10.1007/s10664-020-09882-z) Empirical Software Engineering, volume 25, 2020.
+* Rahman, Khomh, Castelluccio. [Works for me! Cannot reproduce, a large scale empirical study of non-reproducible bugs.](https://arxiv.org/pdf/2108.05316) Empirical Software Engineering, 2022.
+* [Open Problems in Fuzzing RESTful APIs: A Comparison of Tools.](https://arxiv.org/pdf/2205.05325) arXiv.
+* [Flakiness in REST API testing (FlakyCatch).](https://arxiv.org/html/2603.28452) arXiv.

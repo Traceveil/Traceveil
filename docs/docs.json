@@ -17,6 +17,7 @@
             "group": "Getting Started",
             "pages": [
               "introduction",
+              "qa-api-testing",
               "comparison",
               "use-cases",
               "examples"
