@@ -4,7 +4,10 @@
 <head>
    <meta charset="utf-8" />
    <meta name="viewport" content="width=device-width, initial-scale=1" />
-   <title>Traceveil</title>
+   <title>{{APP_NAME}}</title>
+
+   <link rel="shortcut icon"
+      href="https://traceveil.mintlify.site/mintlify-assets/_mintlify/favicons/traceveil/baO_UhkX-5alnRW8/_generated/favicon-dark/favicon.ico">
    <link rel="preconnect" href="https://fonts.googleapis.com">
    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
    <link
@@ -322,6 +325,18 @@
          color: var(--faint);
          font-size: 12px;
          margin: 0 0 8px 14px
+      }
+
+      .pagination-status {
+         min-height: 42px;
+         padding: 12px 14px;
+         color: var(--faint);
+         font-size: 12px;
+         text-align: center
+      }
+
+      .pagination-status button {
+         margin-left: 8px
       }
 
       /* detail view */
@@ -803,6 +818,37 @@
          .src {
             max-width: 35%
          }
+
+         .brand {
+            display: flex;
+            align-items: center;
+            margin: 0 8px 0 0;
+            flex-shrink: 0;
+            /* Prevents logo from squishing on smaller screens */
+         }
+
+         .brand img {
+            height: 26px;
+            width: auto;
+            max-width: 160px;
+            object-fit: contain;
+            display: block;
+         }
+
+         /* Default (dark mode) */
+         .brand .logo-light {
+            display: none;
+         }
+
+         /* Light mode */
+         :root[data-theme="light"] .brand .logo-dark {
+            display: none;
+         }
+
+         :root[data-theme="light"] .brand .logo-light {
+            display: block;
+         }
+
       }
    </style>
 </head>
@@ -810,7 +856,10 @@
 <body>
 
    <header class="topbar">
-      <h1 class="brand">Trace<i>veil</i></h1>
+      <div class="brand">
+         <img id="brand-logo" src="https://mintcdn.com/traceveil/hEgNKQNX2gvm93lr/logo/dark.svg" alt="Traceveil"
+            style="height: 22px; width: auto;">
+      </div>
       <div class="search" id="searchWrap">
          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <circle cx="11" cy="11" r="7" />
@@ -820,11 +869,10 @@
             aria-label="Filter traces" />
       </div>
       <div class="grow"></div>
-      <select id="limitSelect" aria-label="Number of traces">
-         <option value="50">50 traces</option>
-         <option value="100" selected>100 traces</option>
-         <option value="200">200 traces</option>
-         <option value="500">500 traces</option>
+      <select id="pageSizeSelect" aria-label="Traces per page">
+         <option value="20" selected>20 per page</option>
+         <option value="50">50 per page</option>
+         <option value="100">100 per page</option>
       </select>
       <button id="refreshBtn">Refresh</button>
       <button id="openFileBtn" type="button" title="Open a trace JSON file that someone shared with you">Open trace
@@ -840,10 +888,13 @@
       <section id="listView">
          <div id="count" class="count"></div>
          <div class="list-head" id="listHead">
-            <span>Status</span><span>Method</span><span>Path</span><span>Started</span><span>Duration</span></div>
+            <span>Status</span><span>Method</span><span>Path</span><span>Started</span><span>Duration</span>
+         </div>
          <div id="list">
             <div class="msg">Loading traces…</div>
          </div>
+         <div id="paginationStatus" class="pagination-status" aria-live="polite"></div>
+         <div id="loadMoreSentinel" aria-hidden="true"></div>
       </section>
    </main>
 
@@ -883,11 +934,37 @@
    </div>
 
    <script>
+      const LOGOS = {
+         dark: "https://mintcdn.com/traceveil/hEgNKQNX2gvm93lr/logo/dark.svg",
+         light: "https://mintcdn.com/traceveil/hEgNKQNX2gvm93lr/logo/light.svg"
+      };
+
+      function updateBrandLogo() {
+         const theme = document.documentElement.dataset.theme === "light" ? "light" : "dark";
+         const logo = document.getElementById("brand-logo");
+         const favicon = document.getElementById("favicon");
+
+         if (logo) logo.src = LOGOS[theme];
+         if (favicon) favicon.href = LOGOS[theme];
+      }
+
+      // Set correct logo on initial load
+      updateBrandLogo();
+
+      // Automatically swap whenever data-theme changes on <html>
+      new MutationObserver(updateBrandLogo).observe(document.documentElement, {
+         attributes: true,
+         attributeFilter: ["data-theme"]
+      });
+
       (function () {
          "use strict";
          const API_BASE = "{{API_BASE_URL}}";
          const $ = (id) => document.getElementById(id);
-         const state = { traces: [], q: "", limit: 100, showLines: false, deleting: false };
+         const state = {
+            traces: [], q: "", perPage: 20, page: 0, total: 0, totalPages: 0,
+            loading: false, hasMore: true, requestId: 0, showLines: false, deleting: false
+         };
 
          /* ---------- helpers ---------- */
          const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -925,19 +1002,92 @@
          function closeDetail() { if (location.hash) history.replaceState(null, "", location.pathname + location.search); route(); }
 
          /* ---------- list view ---------- */
-         async function loadList() {
-            $("list").innerHTML = '<div class="msg">Loading traces…</div>';
-            try {
-               const p = new URLSearchParams({ limit: String(state.limit) });
-               if (state.q) p.set("q", state.q);
-               const data = await api("?" + p.toString());
-               state.traces = Array.isArray(data) ? data : [];
-               renderList();
-            } catch (e) {
+         function updatePaginationStatus(message) {
+            const loadedPages = state.traces.length ? Math.ceil(state.traces.length / state.perPage) : 0;
+            const status = $("paginationStatus");
+            if (message) { status.textContent = message; return; }
+            if (state.loading) {
+               status.textContent = state.traces.length ? "Loading more traces…" : "Loading traces…";
+               return;
+            }
+            if (!state.total) { status.textContent = ""; return; }
+            status.textContent = "Showing " + state.traces.length + " of " + state.total +
+               " traces · " + loadedPages + " / " + state.totalPages + " pages loaded" +
+               (state.hasMore ? " · Scroll to load more" : " · All traces loaded");
+         }
+
+         // Keep the current search term when resetting pagination (for example,
+         // after changing the page size). Only the page and accumulated items reset.
+         async function loadList({ reset = true } = {}) {
+            if (state.loading && !reset) return;
+            if (reset) {
+               state.requestId++;
+               state.traces = [];
+               state.page = 0;
+               state.total = 0;
+               state.totalPages = 0;
+               state.hasMore = true;
+               $("list").innerHTML = '<div class="msg">Loading traces…</div>';
                $("count").textContent = "";
                $("listHead").classList.add("hidden");
-               $("list").innerHTML = '<div class="msg error">Couldn’t load traces (' + esc(e.message) + '). <button id="retryList">Retry</button></div>';
-               $("retryList").addEventListener("click", loadList);
+            }
+            if (!state.hasMore) return;
+
+            const requestId = state.requestId;
+            const nextPage = state.page + 1;
+            const query = state.q; // Snapshot q for this request; page-size changes preserve it.
+            let requestSucceeded = false;
+            state.loading = true;
+            updatePaginationStatus();
+            try {
+               const params = new URLSearchParams({ page: String(nextPage), per_page: String(state.perPage) });
+               if (query) params.set("q", query);
+               const data = await api("?" + params.toString());
+               if (requestId !== state.requestId) return;
+
+               // Expected API shape: { items, total, page, per_page, total_pages, next_page }.
+               const items = Array.isArray(data.items) ? data.items : [];
+               state.traces = reset ? items : state.traces.concat(items);
+               state.page = Number(data.page ?? nextPage);
+               state.total = Number(data.total ?? 0);
+               state.totalPages = Number(data.total_pages ?? 0);
+               state.hasMore = Boolean(data.next_page) && state.page < state.totalPages;
+               requestSucceeded = true;
+               renderList();
+            } catch (e) {
+               if (requestId !== state.requestId) return;
+               if (!state.traces.length) {
+                  $("list").innerHTML = '<div class="msg error">Couldn’t load traces (' + esc(e.message) + '). <button id="retryList">Retry</button></div>';
+                  $("retryList").addEventListener("click", () => loadList({ reset: true }));
+               } else {
+                  updatePaginationStatus("Couldn’t load more traces (" + e.message + ').');
+                  const retry = document.createElement("button");
+                  retry.type = "button";
+                  retry.textContent = "Retry";
+                  retry.addEventListener("click", () => loadList({ reset: false }));
+                  $("paginationStatus").appendChild(retry);
+               }
+            } finally {
+               if (requestId === state.requestId) {
+                  state.loading = false;
+                  updatePaginationStatus();
+                  // If the sentinel is still inside the prefetch area, IntersectionObserver
+                  // may not fire again because it never left the intersecting state.
+                  // Re-check after layout so short lists can automatically fill the viewport.
+                  if (requestSucceeded && state.hasMore) {
+                     requestAnimationFrame(loadMoreIfNeeded);
+                  }
+               }
+            }
+         }
+
+         function loadMoreIfNeeded() {
+            if (state.loading || !state.hasMore) return;
+            const sentinel = $("loadMoreSentinel");
+            if (!sentinel) return;
+            const rect = sentinel.getBoundingClientRect();
+            if (rect.top <= window.innerHeight + 300 && rect.bottom >= -300) {
+               loadList({ reset: false });
             }
          }
 
@@ -945,9 +1095,10 @@
             const list = $("list");
             const has = state.traces.length > 0;
             $("listHead").classList.toggle("hidden", !has);
-            $("count").textContent = has ? state.traces.length + (state.traces.length === 1 ? " trace" : " traces") : "";
+            $("count").textContent = has ? state.traces.length + " of " + state.total + " traces" : "";
             if (!has) {
                list.innerHTML = '<div class="msg">' + (state.q ? "No traces match your search." : "No requests traced yet. Send a request to your app and it will show up here.") + "</div>";
+               updatePaginationStatus();
                return;
             }
             const maxDur = Math.max(1, ...state.traces.map((t) => t.duration_ms || 0));
@@ -964,11 +1115,18 @@
                   '<span class="method">' + esc(t.method) + "</span>" +
                   '<span class="path" title="' + esc(t.path) + '">' + esc(t.path) + (t.exception ? ' <span style="color:var(--red)" title="Unhandled exception">⚠</span>' : "") + "</span>" +
                   '<span class="when">' + esc(timeAgo(t.started_at)) + "</span>" +
-                  '<span class="dur"><span class="track"><span class="fill" style="display:block;width:' + pct + "%;background:" + color + '"></span></span>' + fmtMs(t.duration_ms) + "</span>";
+                  '<span class="dur"><span class="track"><span class="fill" style="display:block;width:' + pct + "% ;background:" + color + '"></span></span>' + fmtMs(t.duration_ms) + "</span>";
                row.addEventListener("click", () => { location.hash = encodeURIComponent(t.id); });
                list.appendChild(row);
             }
+            updatePaginationStatus();
          }
+
+         // Prefetch the next page shortly before the user reaches the bottom.
+         const loadMoreObserver = new IntersectionObserver((entries) => {
+            if (entries.some((entry) => entry.isIntersecting)) loadMoreIfNeeded();
+         }, { rootMargin: "300px 0px" });
+         loadMoreObserver.observe($("loadMoreSentinel"));
 
          async function deleteAll() {
             if (state.deleting || !state.traces.length) return;
@@ -1250,8 +1408,12 @@
          $("detailModal").addEventListener("click", (e) => { if (e.target === $("detailModal")) closeDetail(); });
 
          /* ---------- controls ---------- */
-         $("searchInput").addEventListener("input", debounce(() => { state.q = $("searchInput").value.trim(); loadList(); }, 300));
-         $("limitSelect").addEventListener("change", () => { state.limit = parseInt($("limitSelect").value, 10); loadList(); });
+         $("searchInput").addEventListener("input", debounce(() => { state.q = $("searchInput").value.trim(); loadList({ reset: true }); }, 300));
+         $("pageSizeSelect").addEventListener("change", () => {
+            // Start again at page 1 with the new page size, preserving state.q.
+            state.perPage = parseInt($("pageSizeSelect").value, 10);
+            loadList({ reset: true });
+         });
          $("refreshBtn").addEventListener("click", () => { loadList(); if (currentId()) loadDetail(currentId()); });
          $("deleteAllBtn").addEventListener("click", deleteAll);
          $("xCancel").addEventListener("click", closeExport);

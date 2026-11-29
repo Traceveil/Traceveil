@@ -292,7 +292,7 @@ def test_failing_sample_does_not_fail_the_request(trace_store: TraceStore):
     response = TestClient(app).get("/hello")
 
     assert response.status_code == 200
-    assert TestClient(app).get(tv.api_base_url).json() == []  # not traced
+    assert TestClient(app).get(tv.api_base_url).json()["items"] == []  # not traced
 
 
 def test_traces_requests_and_respects_ignore_paths_and_methods(
@@ -358,13 +358,13 @@ def test_traces_requests_and_respects_ignore_paths_and_methods(
     traces = api_response.json()
 
     # Only the GET request is stored.
-    assert len(traces) == 1
-    assert traces[0]["id"] == get_trace_id
-    assert traces[0]["method"] == "GET"
-    assert traces[0]["path"] == "/hello"
+    assert len(traces["items"]) == 1
+    assert traces["items"][0]["id"] == get_trace_id
+    assert traces["items"][0]["method"] == "GET"
+    assert traces["items"][0]["path"] == "/hello"
 
     # Traceveil's own requests must not create additional traces.
-    assert all(trace["path"] == "/hello" for trace in traces)
+    assert all(trace["path"] == "/hello" for trace in traces["items"])
 
     # The stored trace contains the captured request lifecycle.
     trace_response = client.get(f"{traceveil.api_base_url}/{get_trace_id}")
@@ -402,7 +402,7 @@ def test_does_not_trace_requests_when_sample_returns_false(trace_store: TraceSto
 
     assert response.status_code == 200
     assert response.headers.get("x-trace-id") is None
-    assert client.get(traceveil.api_base_url).json() == []
+    assert client.get(traceveil.api_base_url).json()["items"] == []
 
 
 def test_trace_id_header_is_absent_by_default(trace_store: TraceStore):
@@ -521,12 +521,12 @@ def test_api_lists_filters_and_returns_trace_details(trace_store: TraceStore):
     client = TestClient(app)
     api = traceveil.api_base_url
 
-    response = client.get(api, params={"limit": 2})
+    response = client.get(api, params={"per_page": 2})
     assert response.status_code == 200
-    assert [item["id"] for item in response.json()] == ["req-3", "req-2"]
+    assert [item["id"] for item in response.json()["items"]] == ["req-3", "req-2"]
 
     response = client.get(api, params={"q": "beta"})
-    assert [item["id"] for item in response.json()] == ["req-2"]
+    assert [item["id"] for item in response.json()["items"]] == ["req-2"]
 
     response = client.get(f"{api}/req-1")
     assert response.status_code == 200

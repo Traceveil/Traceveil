@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from typing import Any
 
-from flask import Blueprint, Flask, Response
+from flask import Blueprint, Flask, Response, current_app
 from flask.signals import got_request_exception
 from werkzeug.wsgi import get_path_info
 
@@ -97,7 +97,12 @@ class FlaskTraceveil(TraceveilCore):
         return bp
 
     def _dashboard(self) -> Response:
-        return Response(self._dashboard_html, mimetype="text/html")
+        return Response(
+            self._load_dashboard_html(
+                api_base_url=self.api_base_url, app_name=current_app.name
+            ),
+            mimetype="text/html",
+        )
 
     def add_middleware(self, app: Flask) -> None:
         """Wrap ``app.wsgi_app`` with the tracing middleware.

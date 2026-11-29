@@ -1,15 +1,15 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 
 from traceveil.store import TraceStore
 from traceveil.types import (
     DeleteAllTracesResponse,
     DeleteTraceResponse,
+    PaginatedTraceResponse,
     TraceDetailResponse,
-    TraceResponse,
+    to_paginated_trace_response,
     to_trace_detail,
-    to_trace_response,
 )
 
 
@@ -24,7 +24,7 @@ class TraceveilAPI:
             "",
             endpoint=self.list_traces,
             methods=["GET"],
-            response_model=list[TraceResponse],
+            response_model=PaginatedTraceResponse,
             summary="List captured traces",
             description=(
                 "Return captured request traces ordered by start time. "
@@ -64,13 +64,16 @@ class TraceveilAPI:
         )
 
     def list_traces(
-        self, limit: int = Query(default=100, ge=1, le=500), q: str = ""
-    ) -> list[TraceResponse]:
-        """Return a list of captured request traces."""
-
-        requests = self.store.get_requests(limit=limit, q=q)
-
-        return [to_trace_response(request) for request in requests]
+        self,
+        request: Request,
+        page: int = Query(default=1, ge=1),
+        per_page: int = Query(default=20, ge=1, le=100),
+        q: str | None = Query(default=None),
+    ) -> PaginatedTraceResponse:
+        """Return paginated captured request traces."""
+        return to_paginated_trace_response(
+            store=self.store, page=page, per_page=per_page, q=q, path=request.url.path
+        )
 
     def delete_all_traces(self) -> DeleteAllTracesResponse:
         """Delete all captured request traces."""

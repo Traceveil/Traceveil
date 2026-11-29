@@ -167,7 +167,10 @@ def test_get_request_lazily_initializes_engine(trace_store: TraceStore):
 
 def test_get_requests_lazily_initializes_engine(trace_store: TraceStore):
 
-    assert trace_store.get_requests() == []
+    assert trace_store.get_requests() == (
+        [],
+        0,
+    )
 
     assert trace_store.engine is not None
 
@@ -206,13 +209,11 @@ def test_save_lazily_initializes_engine_and_persists_request_and_events_with_dec
         truncated=True,
     )
 
-    trace_store.save(
-        make_meta("req-1", exception="ValueError: bad input"),
-        buffer,
-    )
+    trace_store.save(make_meta("req-1", exception="ValueError: bad input"), buffer)
 
-    requests = trace_store.get_requests()
+    requests, total = trace_store.get_requests()
 
+    assert total == 1
     assert len(requests) == 1
 
     request = requests[0]
@@ -294,17 +295,20 @@ def test_get_requests_filters_by_id_method_and_path(trace_store: TraceStore):
         TraceBuffer(request_id="admin-request", events=[]),
     )
 
-    assert [request.id for request in trace_store.get_requests(q="user")] == [
-        "user-request"
-    ]
+    user_reqs, user_total = trace_store.get_requests(q="user")
+    assert [request.id for request in user_reqs] == ["user-request"]
+    assert user_total == 1
 
-    assert [request.id for request in trace_store.get_requests(q="/admin")] == [
-        "admin-request"
-    ]
-    assert [request.id for request in trace_store.get_requests(q="GET")] == [
+    admin_reqs, admin_total = trace_store.get_requests(q="/admin")
+    assert [request.id for request in admin_reqs] == ["admin-request"]
+    assert admin_total == 1
+
+    get_reqs, get_total = trace_store.get_requests(q="GET")
+    assert [request.id for request in get_reqs] == [
         "admin-request",
         "user-request",
     ]
+    assert get_total == 2
 
 
 def test_get_requests_applies_limit_after_filtering(trace_store: TraceStore):
@@ -323,9 +327,10 @@ def test_get_requests_applies_limit_after_filtering(trace_store: TraceStore):
             TraceBuffer(request_id=request_id, events=[]),
         )
 
-    requests = trace_store.get_requests(limit=1, q="user")
+    requests, total = trace_store.get_requests(per_page=1, q="user")
 
     assert [request.id for request in requests] == ["user-new"]
+    assert total == 2
 
 
 def test_get_events_returns_only_matching_request_events_in_sequence_order(
@@ -360,7 +365,11 @@ def test_delete_trace_removes_one_request_and_its_events(trace_store: TraceStore
     assert trace_store.delete_trace("req-1") is True
     assert trace_store.delete_trace("missing") is False
 
-    assert [request.id for request in trace_store.get_requests()] == ["req-2"]
+    requests, total = trace_store.get_requests()
+
+    assert total == 1
+    assert [request.id for request in requests] == ["req-2"]
+
     assert trace_store.get_events("req-1") == []
     assert [event.seq for event in trace_store.get_events("req-2")] == [1]
 
@@ -379,8 +388,10 @@ def test_delete_all_removes_requests_and_events_and_returns_request_count(
     )
 
     assert trace_store.delete_all() == 2
+    requests, total = trace_store.get_requests()
+    assert requests == []
+    assert total == 0
 
-    assert trace_store.get_requests() == []
     assert raw_values(postgres_url, "select * from events") == []
 
 
