@@ -351,20 +351,24 @@ def test_traces_requests_and_respects_ignore_paths_and_methods(
     assert post_response.json() == {"message": "hello"}
     assert post_response.headers.get("x-trace-id") is None
 
-    api_response = client.get(traceveil.api_base_url)
+    api_resp = client.get(traceveil.api_base_url)
 
-    assert api_response.status_code == 200
+    assert api_resp.status_code == 200
 
-    traces = api_response.json()
+    result = api_resp.json()
+    assert result["total"] == 1
+    assert result["total_pages"] == 1
+
+    traces = result["items"]
 
     # Only the GET request is stored.
-    assert len(traces["items"]) == 1
-    assert traces["items"][0]["id"] == get_trace_id
-    assert traces["items"][0]["method"] == "GET"
-    assert traces["items"][0]["path"] == "/hello"
+    assert len(traces) == 1
+    assert traces[0]["id"] == get_trace_id
+    assert traces[0]["method"] == "GET"
+    assert traces[0]["path"] == "/hello"
 
     # Traceveil's own requests must not create additional traces.
-    assert all(trace["path"] == "/hello" for trace in traces["items"])
+    assert all(trace["path"] == "/hello" for trace in traces)
 
     # The stored trace contains the captured request lifecycle.
     trace_response = client.get(f"{traceveil.api_base_url}/{get_trace_id}")
