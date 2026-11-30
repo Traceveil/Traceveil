@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Any
 from urllib.parse import urlencode
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from traceveil.models import TraceRequest
 from traceveil.store import TraceStore
@@ -38,10 +38,10 @@ class TraceResponse(BaseModel):
 
 class PaginatedTraceResponse(BaseModel):
     items: list[TraceResponse]
-    total: int
+    total: int = Field(description="The total number of available records, e.g., 100")
     page: int
     per_page: int
-    total_pages: int
+    total_pages: int = Field(description="The total number of pages, e.g., 5")
     next_page: str | None
 
 

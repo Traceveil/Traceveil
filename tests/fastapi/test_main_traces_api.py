@@ -528,9 +528,13 @@ def test_api_lists_filters_and_returns_trace_details(trace_store: TraceStore):
     response = client.get(api, params={"per_page": 2})
     assert response.status_code == 200
     assert [item["id"] for item in response.json()["items"]] == ["req-3", "req-2"]
+    assert response.json()["total"] == 3
+    assert response.json()["total_pages"] == 2
 
     response = client.get(api, params={"q": "beta"})
     assert [item["id"] for item in response.json()["items"]] == ["req-2"]
+    assert response.json()["total"] == 1
+    assert response.json()["total_pages"] == 1
 
     response = client.get(f"{api}/req-1")
     assert response.status_code == 200
@@ -561,6 +565,12 @@ def test_api_deletes_single_trace_and_all_traces(trace_store: TraceStore):
     response = client.delete(api)
     assert response.status_code == 200
     assert response.json() == {"deleted": True, "count": 1}
+
+    response = client.get(api)
+    assert response.status_code == 200
+    assert response.json()["items"] == []
+    assert response.json()["total"] == 0
+    assert response.json()["total_pages"] == 0
 
 
 def test_api_get_returns_404_for_missing_trace(trace_store: TraceStore):

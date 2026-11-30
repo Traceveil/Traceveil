@@ -27,7 +27,14 @@ def create_app() -> Flask:
     return app
 
 
-def save_trace(store: TraceStore, request_id: str, *, path: str, method: str = "GET"):
+def save_trace(
+    store: TraceStore,
+    request_id: str,
+    *,
+    path: str,
+    method: str = "GET",
+    started_at: str = "2026-08-27T10:00:00",
+):
     class Buffer:
         def __init__(self, request_id: str):
             self.request_id = request_id
@@ -60,7 +67,7 @@ def save_trace(store: TraceStore, request_id: str, *, path: str, method: str = "
             "path": path,
             "query_string": "token=secret",
             "remote_addr": "127.0.0.1",
-            "started_at": "2026-08-27T10:00:00",
+            "started_at": started_at,
             "duration_ms": 12.5,
             "status_code": 200,
             "exception": None,
@@ -480,9 +487,15 @@ def test_real_tracer_records_async_view_events(trace_store: TraceStore):
 # Traces API
 # --------------------------------------------------------------------------
 def test_api_lists_filters_and_returns_trace_details(trace_store: TraceStore):
-    save_trace(trace_store, "req-1", path="/alpha")
-    save_trace(trace_store, "req-2", path="/beta")
-    save_trace(trace_store, "req-3", path="/gamma", method="POST")
+    save_trace(trace_store, "req-1", path="/alpha", started_at="2026-08-27T08:00:00")
+    save_trace(trace_store, "req-2", path="/beta", started_at="2026-08-27T10:00:00")
+    save_trace(
+        trace_store,
+        "req-3",
+        path="/gamma",
+        method="POST",
+        started_at="2026-08-27T11:00:00",
+    )
 
     app = create_app()
     traceveil = create_traceveil(trace_store)
@@ -490,10 +503,16 @@ def test_api_lists_filters_and_returns_trace_details(trace_store: TraceStore):
 
     client, api = app.test_client(), traceveil.api_base_url
 
-    assert len(client.get(api, query_string={"per_page": 2}).get_json()["items"]) == 2
-    assert [
-        t["id"] for t in client.get(api, query_string={"q": "beta"}).get_json()["items"]
-    ] == ["req-2"]
+    response = client.get(api, query_string={"per_page": 2})
+    assert response.status_code == 200
+    assert [item["id"] for item in response.get_json()["items"]] == ["req-3", "req-2"]
+    assert response.get_json()["total"] == 3
+    assert response.get_json()["total_pages"] == 2
+
+    response = client.get(api, query_string={"q": "beta"})
+    assert [item["id"] for item in response.get_json()["items"]] == ["req-2"]
+    assert response.get_json()["total"] == 1
+    assert response.get_json()["total_pages"] == 1
 
     body = client.get(f"{api}/req-1").get_json()
 
