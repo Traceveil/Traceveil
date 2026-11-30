@@ -4,7 +4,7 @@ import json
 import threading
 from datetime import datetime
 
-from sqlalchemy import create_engine, delete, or_, select
+from sqlalchemy import create_engine, delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from traceveil.crypto import configure_encryption
@@ -102,8 +102,11 @@ class TraceStore:
 
             session.commit()
 
-    def get_requests(self, *, limit: int = 100, q: str = "") -> list[TraceRequest]:
-        """Return recent requests, optionally filtered by search text."""
+    def get_requests(
+        self, *, page: int = 1, per_page: int = 20, q: str | None = None
+    ) -> tuple[list[TraceRequest], int]:
+        """Return paginated requests, optionally filtered by search text."""
+
         self._ensure_initialized()
 
         with Session(self.engine) as session:
@@ -119,9 +122,19 @@ class TraceStore:
                     )
                 )
 
-            statement = statement.order_by(TraceRequest.started_at.desc()).limit(limit)
+            total = (
+                session.scalar(select(func.count()).select_from(statement.subquery()))
+                or 0
+            )
 
-            return list(session.scalars(statement))
+            requests = session.scalars(
+                statement
+                .order_by(TraceRequest.started_at.desc())
+                .offset((page - 1) * per_page)
+                .limit(per_page)
+            ).all()
+
+            return list(requests), total
 
     def get_request(self, request_id: str) -> TraceRequest | None:
         """Return a request by ID."""

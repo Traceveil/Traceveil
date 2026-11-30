@@ -27,7 +27,14 @@ def create_app() -> Flask:
     return app
 
 
-def save_trace(store: TraceStore, request_id: str, *, path: str, method: str = "GET"):
+def save_trace(
+    store: TraceStore,
+    request_id: str,
+    *,
+    path: str,
+    method: str = "GET",
+    started_at: str = "2026-08-27T10:00:00",
+):
     class Buffer:
         def __init__(self, request_id: str):
             self.request_id = request_id
@@ -60,7 +67,7 @@ def save_trace(store: TraceStore, request_id: str, *, path: str, method: str = "
             "path": path,
             "query_string": "token=secret",
             "remote_addr": "127.0.0.1",
-            "started_at": "2026-08-27T10:00:00",
+            "started_at": started_at,
             "duration_ms": 12.5,
             "status_code": 200,
             "exception": None,
@@ -274,7 +281,9 @@ def test_traces_requests_and_respects_ignore_paths_and_methods(trace_store: Trac
 
     assert client.post("/hello").headers.get("x-trace-id") is None
 
-    traces = client.get(traceveil.api_base_url).get_json()
+    results = client.get(traceveil.api_base_url).get_json()
+
+    traces = results["items"]
 
     assert [t["id"] for t in traces] == [trace_id]
     assert traces[0]["method"] == "GET"
@@ -302,7 +311,7 @@ def test_does_not_trace_requests_when_sample_returns_false(trace_store: TraceSto
 
     assert response.status_code == 200
     assert response.headers.get("x-trace-id") is None
-    assert client.get(traceveil.api_base_url).get_json() == []
+    assert client.get(traceveil.api_base_url).get_json()["items"] == []
 
 
 def test_sample_receives_the_wsgi_environ(trace_store: TraceStore):
@@ -345,7 +354,7 @@ def test_failing_sample_does_not_fail_the_request(trace_store: TraceStore):
     client = app.test_client()
 
     assert client.get("/hello").status_code == 200
-    assert client.get(traceveil.api_base_url).get_json() == []
+    assert client.get(traceveil.api_base_url).get_json()["items"] == []
 
 
 def test_failing_store_does_not_fail_the_request(trace_store: TraceStore, monkeypatch):
@@ -393,7 +402,7 @@ def test_unhandled_exception_is_recorded_with_500_status(trace_store: TraceStore
 
     assert client.get("/broken").status_code == 500
 
-    [trace] = client.get(traceveil.api_base_url).get_json()
+    [trace] = client.get(traceveil.api_base_url).get_json()["items"]
 
     assert trace["status_code"] == 500
     assert trace["exception"] == "ValueError: boom"
@@ -413,7 +422,7 @@ def test_http_errors_are_traced_without_an_exception(trace_store: TraceStore):
 
     assert client.get("/missing").status_code == 404
 
-    [trace] = client.get(traceveil.api_base_url).get_json()
+    [trace] = client.get(traceveil.api_base_url).get_json()["items"]
 
     assert trace["status_code"] == 404
     assert trace["exception"] is None
@@ -428,7 +437,7 @@ def test_traceveil_routes_are_not_traced(trace_store: TraceStore):
     response = client.get(traceveil.api_base_url)
 
     assert "x-trace-id" not in response.headers
-    assert response.get_json() == []
+    assert response.get_json()["items"] == []
 
 
 def test_real_tracer_records_view_events(trace_store: TraceStore):
@@ -478,9 +487,15 @@ def test_real_tracer_records_async_view_events(trace_store: TraceStore):
 # Traces API
 # --------------------------------------------------------------------------
 def test_api_lists_filters_and_returns_trace_details(trace_store: TraceStore):
-    save_trace(trace_store, "req-1", path="/alpha")
-    save_trace(trace_store, "req-2", path="/beta")
-    save_trace(trace_store, "req-3", path="/gamma", method="POST")
+    save_trace(trace_store, "req-1", path="/alpha", started_at="2026-08-27T08:00:00")
+    save_trace(trace_store, "req-2", path="/beta", started_at="2026-08-27T10:00:00")
+    save_trace(
+        trace_store,
+        "req-3",
+        path="/gamma",
+        method="POST",
+        started_at="2026-08-27T11:00:00",
+    )
 
     app = create_app()
     traceveil = create_traceveil(trace_store)
@@ -488,10 +503,16 @@ def test_api_lists_filters_and_returns_trace_details(trace_store: TraceStore):
 
     client, api = app.test_client(), traceveil.api_base_url
 
-    assert len(client.get(api, query_string={"limit": 2}).get_json()) == 2
-    assert [
-        t["id"] for t in client.get(api, query_string={"q": "beta"}).get_json()
-    ] == ["req-2"]
+    response = client.get(api, query_string={"per_page": 2})
+    assert response.status_code == 200
+    assert [item["id"] for item in response.get_json()["items"]] == ["req-3", "req-2"]
+    assert response.get_json()["total"] == 3
+    assert response.get_json()["total_pages"] == 2
+
+    response = client.get(api, query_string={"q": "beta"})
+    assert [item["id"] for item in response.get_json()["items"]] == ["req-2"]
+    assert response.get_json()["total"] == 1
+    assert response.get_json()["total_pages"] == 1
 
     body = client.get(f"{api}/req-1").get_json()
 
@@ -502,14 +523,14 @@ def test_api_lists_filters_and_returns_trace_details(trace_store: TraceStore):
     assert body["events"][0]["data"] == '{"message": "first"}'
 
 
-@pytest.mark.parametrize("limit", ["0", "501", "abc"])
-def test_api_rejects_invalid_limit(trace_store: TraceStore, limit):
+@pytest.mark.parametrize("per_page", ["0", "501", "abc"])
+def test_api_rejects_invalid_per_page(trace_store: TraceStore, per_page):
     app = create_app()
     traceveil = create_traceveil(trace_store)
     traceveil.init_app(app, enabled=True)
 
     response = app.test_client().get(
-        traceveil.api_base_url, query_string={"limit": limit}
+        traceveil.api_base_url, query_string={"per_page": per_page}
     )
 
     assert response.status_code == 422

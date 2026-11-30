@@ -292,7 +292,7 @@ def test_failing_sample_does_not_fail_the_request(trace_store: TraceStore):
     response = TestClient(app).get("/hello")
 
     assert response.status_code == 200
-    assert TestClient(app).get(tv.api_base_url).json() == []  # not traced
+    assert TestClient(app).get(tv.api_base_url).json()["items"] == []  # not traced
 
 
 def test_traces_requests_and_respects_ignore_paths_and_methods(
@@ -351,11 +351,15 @@ def test_traces_requests_and_respects_ignore_paths_and_methods(
     assert post_response.json() == {"message": "hello"}
     assert post_response.headers.get("x-trace-id") is None
 
-    api_response = client.get(traceveil.api_base_url)
+    api_resp = client.get(traceveil.api_base_url)
 
-    assert api_response.status_code == 200
+    assert api_resp.status_code == 200
 
-    traces = api_response.json()
+    result = api_resp.json()
+    assert result["total"] == 1
+    assert result["total_pages"] == 1
+
+    traces = result["items"]
 
     # Only the GET request is stored.
     assert len(traces) == 1
@@ -402,7 +406,7 @@ def test_does_not_trace_requests_when_sample_returns_false(trace_store: TraceSto
 
     assert response.status_code == 200
     assert response.headers.get("x-trace-id") is None
-    assert client.get(traceveil.api_base_url).json() == []
+    assert client.get(traceveil.api_base_url).json()["items"] == []
 
 
 def test_trace_id_header_is_absent_by_default(trace_store: TraceStore):
@@ -521,12 +525,16 @@ def test_api_lists_filters_and_returns_trace_details(trace_store: TraceStore):
     client = TestClient(app)
     api = traceveil.api_base_url
 
-    response = client.get(api, params={"limit": 2})
+    response = client.get(api, params={"per_page": 2})
     assert response.status_code == 200
-    assert [item["id"] for item in response.json()] == ["req-3", "req-2"]
+    assert [item["id"] for item in response.json()["items"]] == ["req-3", "req-2"]
+    assert response.json()["total"] == 3
+    assert response.json()["total_pages"] == 2
 
     response = client.get(api, params={"q": "beta"})
-    assert [item["id"] for item in response.json()] == ["req-2"]
+    assert [item["id"] for item in response.json()["items"]] == ["req-2"]
+    assert response.json()["total"] == 1
+    assert response.json()["total_pages"] == 1
 
     response = client.get(f"{api}/req-1")
     assert response.status_code == 200
@@ -557,6 +565,12 @@ def test_api_deletes_single_trace_and_all_traces(trace_store: TraceStore):
     response = client.delete(api)
     assert response.status_code == 200
     assert response.json() == {"deleted": True, "count": 1}
+
+    response = client.get(api)
+    assert response.status_code == 200
+    assert response.json()["items"] == []
+    assert response.json()["total"] == 0
+    assert response.json()["total_pages"] == 0
 
 
 def test_api_get_returns_404_for_missing_trace(trace_store: TraceStore):

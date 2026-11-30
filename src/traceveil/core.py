@@ -72,7 +72,6 @@ class TraceveilCore:
             self.ignore_paths.setdefault(rule.path, set()).update(rule.methods)
 
         self.api_base_url = f"{self.prefix}/api"
-        self._dashboard_html = self._load_dashboard_html(api_base_url=self.api_base_url)
 
     def bypass_traceveil(self, path: str) -> bool:
         """Return True if ``path`` belongs to Traceveil (``prefix``).
@@ -103,11 +102,16 @@ class TraceveilCore:
             "*" in ignored_methods or method.upper() in ignored_methods  # type: ignore[operator]
         )
 
-    def _load_dashboard_html(self, api_base_url: str) -> str:
+    def _load_dashboard_html(
+        self, api_base_url: str, app_name: str | None = None
+    ) -> str:
         """Load and prepare the Traceveil dashboard HTML."""
         html_path = Path(__file__).resolve().parent / "ui" / "index.html"
 
         html = html_path.read_text(encoding="utf-8")
+        title = f"{app_name} - Dashboard" if app_name else "Dashboard"
+
+        html = html.replace("{{APP_NAME}}", title)
 
         return html.replace("{{API_BASE_URL}}", api_base_url)
 

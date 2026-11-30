@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 
-from fastapi import APIRouter, FastAPI
+from fastapi import APIRouter, FastAPI, Request
 from fastapi.params import Depends
 from fastapi.responses import HTMLResponse
 from starlette.types import Scope
@@ -100,8 +100,12 @@ class FastAPITraceveil(TraceveilCore):
 
         return router
 
-    async def _dashboard(self) -> HTMLResponse:
-        return HTMLResponse(content=self._dashboard_html)
+    async def _dashboard(self, request: Request) -> HTMLResponse:
+        return HTMLResponse(
+            content=self._load_dashboard_html(
+                api_base_url=self.api_base_url, app_name=request.app.title
+            )
+        )
 
     def add_middleware(self, app: FastAPI) -> None:
         """Add the tracing middleware to ``app``.

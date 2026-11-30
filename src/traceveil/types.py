@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
+from urllib.parse import urlencode
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from traceveil.models import TraceRequest
+from traceveil.store import TraceStore
 
 
 class TraceEventData(BaseModel):
@@ -31,6 +34,15 @@ class TraceResponse(BaseModel):
     exception: str | None
     event_count: int
     truncated: bool
+
+
+class PaginatedTraceResponse(BaseModel):
+    items: list[TraceResponse]
+    total: int = Field(description="The total number of available records, e.g., 100")
+    page: int
+    per_page: int
+    total_pages: int = Field(description="The total number of pages, e.g., 5")
+    next_page: str | None
 
 
 class TraceDetailResponse(BaseModel):
@@ -61,6 +73,35 @@ def to_trace_response(request: TraceRequest) -> TraceResponse:
         exception=request.exception,
         event_count=request.event_count,
         truncated=request.truncated,
+    )
+
+
+def to_paginated_trace_response(
+    *, store: TraceStore, path: str, per_page: int, page: int, q: str | None = None
+) -> PaginatedTraceResponse:
+
+    traces, total = store.get_requests(page=page, per_page=per_page, q=q)
+
+    total_pages = math.ceil(total / per_page)
+
+    def build_page_url(target_page: int) -> str:
+        params: dict[str, str | int] = {
+            "page": target_page,
+            "per_page": per_page,
+        }
+
+        if q:
+            params["q"] = q.strip()
+
+        return f"{path}?{urlencode(params)}"
+
+    return PaginatedTraceResponse(
+        items=[to_trace_response(trace) for trace in traces],
+        total=total,
+        page=page,
+        per_page=per_page,
+        total_pages=total_pages,
+        next_page=(build_page_url(page + 1) if page < total_pages else None),
     )
 
 
