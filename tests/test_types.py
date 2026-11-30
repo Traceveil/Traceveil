@@ -8,6 +8,7 @@ from pydantic import ValidationError
 from traceveil.types import (
     DeleteAllTracesResponse,
     DeleteTraceResponse,
+    PaginatedTraceResponse,
     TraceDetailResponse,
     TraceEventData,
     TraceResponse,
@@ -35,12 +36,12 @@ def test_trace_event_data_accepts_valid_payload():
 def test_trace_event_data_rejects_invalid_types():
     with pytest.raises(ValidationError) as exc_info:
         TraceEventData(
-            seq="not-an-int",  # Invalid type (non-coercible string)
+            seq="not-an-int",  # Invalid type (non-coercible string) # type: ignore
             type="log",
             func="fetch",
             file="main.py",
             line=12,
-            ts_ms="not-a-float",  # Invalid type
+            ts_ms="not-a-float",  # Invalid type # type: ignore
             data="{}",
         )
 
@@ -143,3 +144,103 @@ def test_delete_trace_response_parses_payload():
     response = DeleteTraceResponse(deleted=False, request_id="req_123")
     assert response.deleted is False
     assert response.request_id == "req_123"
+
+
+def test_paginated_trace_response_accepts_valid_payload():
+    payload = {
+        "items": [
+            {
+                "id": "req_001",
+                "method": "GET",
+                "path": "/users",
+                "query_string": "",
+                "remote_addr": "127.0.0.1",
+                "started_at": "2026-09-10T23:15:00Z",
+                "duration_ms": 12.5,
+                "status_code": 200,
+                "exception": None,
+                "event_count": 2,
+                "truncated": False,
+            }
+        ],
+        "total": 85,
+        "page": 2,
+        "per_page": 20,
+        "total_pages": 5,
+        "next_page": "/api?page=3&per_page=20",
+        "previous_page": "/api?page=1&per_page=20",
+    }
+
+    response = PaginatedTraceResponse(**payload)
+
+    assert len(response.items) == 1
+    assert isinstance(response.items[0], TraceResponse)
+    assert response.items[0].id == "req_001"
+    assert response.total == 85
+    assert response.page == 2
+    assert response.per_page == 20
+    assert response.total_pages == 5
+    assert response.next_page == "/api?page=3&per_page=20"
+
+
+def test_paginated_trace_response_accepts_empty_results():
+    response = PaginatedTraceResponse(
+        items=[],
+        total=0,
+        page=1,
+        per_page=20,
+        total_pages=0,
+        next_page=None,
+    )
+
+    assert response.items == []
+    assert response.total == 0
+    assert response.total_pages == 0
+    assert response.next_page is None
+
+
+def test_paginated_trace_response_accepts_last_page_without_next_page():
+    response = PaginatedTraceResponse(
+        items=[],
+        total=40,
+        page=2,
+        per_page=20,
+        total_pages=2,
+        next_page=None,
+    )
+
+    assert response.page == 2
+    assert response.next_page is None
+
+
+def test_paginated_trace_response_rejects_invalid_types():
+    with pytest.raises(ValidationError) as exc_info:
+        PaginatedTraceResponse(
+            items="not-a-list",  # type: ignore
+            total="invalid",  # type: ignore
+            page=1,
+            per_page=20,
+            total_pages=2,
+            next_page=None,
+        )
+
+    errors = [error["loc"][0] for error in exc_info.value.errors()]
+
+    assert "items" in errors
+    assert "total" in errors
+
+
+def test_paginated_trace_response_rejects_missing_required_fields():
+    with pytest.raises(ValidationError) as exc_info:
+        PaginatedTraceResponse(
+            items=[],
+            total=85,
+            page=2,
+            # per_page and total_pages are missing
+            next_page=None,
+        )  # type: ignore
+
+    errors = [error["loc"][0] for error in exc_info.value.errors()]
+
+    assert "per_page" in errors
+    assert "total_pages" in errors

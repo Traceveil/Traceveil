@@ -22,7 +22,11 @@ def _error(detail: str, status: int) -> Response:
 
 
 def register_trace_routes(bp: Blueprint, store: TraceStore) -> None:
-    """Register trace API routes for listing, viewing, and deleting traces."""
+    """Add the trace API routes (``/api``, ``/api/<request_id>``) to ``bp``.
+
+    The responses have the same JSON shape as the FastAPI integration, so the
+    dashboard and exported trace files work with both.
+    """
 
     def list_traces() -> Response:
         # Validate pagination parameters.
