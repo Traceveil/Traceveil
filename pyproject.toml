@@ -48,7 +48,7 @@ Issues = "https://github.com/Traceveil/Traceveil/issues"
 Changelog = "https://github.com/Traceveil/Traceveil/releases"
 
 [project.optional-dependencies]
-fastapi = ["fastapi>=0.100"]
+fastapi = ["fastapi>=0.137.0,<0.165.2"]
 flask = ["flask>=2.3"]
 postgres = [
     "psycopg[binary]>=3.1",
@@ -56,7 +56,7 @@ postgres = [
 ]
 
 all = [
-    "fastapi>=0.100",
+    "fastapi>=0.137.0,<0.165.2",
     "flask>=2.3",
     "psycopg[binary]>=3.1",
     "psycopg2-binary>=2.9",
@@ -71,7 +71,7 @@ module-name = "traceveil"
 
 [dependency-groups]
 dev = [
-    "fastapi[standard]>=0.100",
+    "fastapi[standard]>=0.137.0,<0.165.2",
     "flask[async]>=2.3", # For testing
     "httpx2>=2.12.0",
     "pgembed>=0.2.0",
