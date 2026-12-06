@@ -7,7 +7,7 @@ Traceveil records **what your application actually executed for a request** — 
     <p align="center">
         <img src="https://img.shields.io/badge/Python-3776AB?style=flat&logo=python&logoColor=white" />
         <img src="https://img.shields.io/badge/FastAPI-009688?style=flat&logo=fastapi&logoColor=white" />
-        <img src="https://img.shields.io/badge/Django-092E20?style=flat&logo=django&logoColor=white" />
+        <!-- <img src="https://img.shields.io/badge/Django-092E20?style=flat&logo=django&logoColor=white" /> -->
         <img src="https://img.shields.io/badge/flask-65b1d7?style=flat&logo=flask&logoColor=white" />
     </p>
 </div>
@@ -128,7 +128,7 @@ For complete FastAPI configuration and setup options, see the [FastAPI documenta
 
 * [FastAPI](https://traceveil.mintlify.site/frameworks/fastapi)
 * [Flask](https://traceveil.mintlify.site/frameworks/flask)
-* [Django](https://traceveil.mintlify.site/frameworks/django)
+<!-- * [Django](https://traceveil.mintlify.site/frameworks/django) -->
 * [Python](https://traceveil.mintlify.site/frameworks/python)
 
 The documentation covers framework-specific setup, configuration, tracing behavior, security, and available options.
