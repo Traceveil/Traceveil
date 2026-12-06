@@ -36,15 +36,15 @@ Traceveil uses Python's `sys.monitoring` API and supports both **synchronous and
 Install Traceveil with the extra for your framework:
 
 ```bash
-pip install "traceveil[fastapi]"   # FastAPI
-pip install "traceveil[flask]"     # Flask
+pip install "traceveil-py[fastapi]"   # FastAPI
+pip install "traceveil-py[flask]"     # Flask
 ```
 
 With `uv`:
 
 ```bash
-uv add "traceveil[fastapi]"
-uv add "traceveil[flask]"
+uv add "traceveil-py[fastapi]"
+uv add "traceveil-py[flask]"
 ```
 
 ### Choosing a database
@@ -52,8 +52,8 @@ uv add "traceveil[flask]"
 Traceveil stores traces in a database you choose, through its URL. SQLite works without anything extra. For PostgreSQL or Supabase, add the `postgres` extra to your framework extra:
 
 ```bash
-pip install "traceveil[fastapi,postgres]"
-uv add "traceveil[flask,postgres]"
+pip install "traceveil-py[fastapi,postgres]"
+uv add "traceveil-py[flask,postgres]"
 ```
 
 | Extra | Installs |

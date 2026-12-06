@@ -57,7 +57,7 @@ class TraceStore:
                 )
             except ModuleNotFoundError as e:
                 raise ImportError(
-                    'PostgreSQL support needs extra packages. Install them with: pip install "traceveil[postgres]"'
+                    'PostgreSQL support needs extra packages. Install them with: pip install "traceveil-py[postgres]"'
                 ) from e
 
             Base.metadata.create_all(engine)

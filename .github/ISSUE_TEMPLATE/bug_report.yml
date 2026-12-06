@@ -26,7 +26,7 @@ body:
     id: traceveil_version
     attributes:
       label: Traceveil version
-      description: Run `pip show traceveil` (or `uv pip show traceveil`).
+      description: Run `pip show traceveil-py` (or `uv pip show traceveil-py`).
       placeholder: "0.1.0"
     validations:
       required: true
@@ -111,7 +111,7 @@ body:
       label: Steps to reproduce
       description: Numbered steps that someone else can follow, starting from a new environment.
       placeholder: |
-        1. Install `traceveil[fastapi]`
+        1. Install `traceveil-py[fastapi]`
         2. Create the app from the example below
         3. Run `fastapi dev app.py`
         4. Send `curl http://127.0.0.1:8000/checkout`

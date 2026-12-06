@@ -6,8 +6,12 @@ on:
       - "**"
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   test:
+    name: Test (Python 3.14)
     runs-on: ubuntu-latest
 
     steps:
@@ -29,4 +33,4 @@ jobs:
         run: uv run ruff check .
 
       - name: Run tests
-        run: uv run pytest
+        run: uv run pytest -vv
