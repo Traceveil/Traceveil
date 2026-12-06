@@ -1,5 +1,5 @@
 <div align="center">
-<img src="docs/logo/dark.svg" alt="Traceveil" width="550">
+<img src="https://mintcdn.com/traceveil/v1/logo/dark.svg" alt="Traceveil" width="550">
 
 ### Per-request execution tracing for Python web applications
 
