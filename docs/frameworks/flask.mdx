@@ -31,21 +31,21 @@ Install the Flask integration using your preferred Python package manager.
 
 <CodeGroup>
    ```bash pip
-   pip install "traceveil[flask]"
+   pip install "traceveil-py[flask]"
    ```
 
    ```bash uv
-   uv add --dev "traceveil[flask]"
+   uv add --dev "traceveil-py[flask]"
    ```
 
    ```bash poetry
-   poetry add --group dev "traceveil[flask]"
+   poetry add --group dev "traceveil-py[flask]"
    ```
 
 </CodeGroup>
 
 <Note>
-   Using PostgreSQL or Supabase? Add the `postgres` extra, for example `traceveil[flask,postgres]`. SQLite needs nothing extra. See [Create the `TraceStore` instance](#create-the-tracestore-instance).
+   Using PostgreSQL or Supabase? Add the `postgres` extra, for example `traceveil-py[flask,postgres]`. SQLite needs nothing extra. See [Create the `TraceStore` instance](#create-the-tracestore-instance).
 </Note>
 
 <TraceStore integration="flask" />
