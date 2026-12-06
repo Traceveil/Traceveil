@@ -1,5 +1,5 @@
 [project]
-name = "traceveil"
+name = "traceveil-py"
 version = "0.1.0"
 description = "Secure request tracing and sensitive data protection for Python applications."
 readme = "README.md"
@@ -54,13 +54,20 @@ postgres = [
     "psycopg[binary]>=3.1",
     "psycopg2-binary>=2.9",
 ]
+
 all = [
-    "traceveil[fastapi,flask,postgres]",
+    "fastapi>=0.100",
+    "flask>=2.3",
+    "psycopg[binary]>=3.1",
+    "psycopg2-binary>=2.9",
 ]
 
 [build-system]
 requires = ["uv_build>=0.12.5,<0.13.0"]
 build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "traceveil"
 
 [dependency-groups]
 dev = [
