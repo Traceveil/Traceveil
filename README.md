@@ -5,7 +5,7 @@
 
 Traceveil records **what your application actually executed for a request** — including function calls, source lines, branches, return values, exceptions, and runtime state.
     <p align="center">
-        <img src="https://img.shields.io/badge/Python-3776AB?style=flat&logo=python&logoColor=white" />
+        <img src="https://img.shields.io/badge/Python-3.14-3776AB?style=flat&logo=python&logoColor=white" />
         <img src="https://img.shields.io/badge/FastAPI-009688?style=flat&logo=fastapi&logoColor=white" />
         <!-- <img src="https://img.shields.io/badge/Django-092E20?style=flat&logo=django&logoColor=white" /> -->
         <img src="https://img.shields.io/badge/flask-65b1d7?style=flat&logo=flask&logoColor=white" />
