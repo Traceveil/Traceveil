@@ -78,7 +78,7 @@ app = FastAPI()
 
 store = TraceStore(
     trace_encryption_key=os.environ["TRACE_ENCRYPTION_KEY"],
-    databse_url=os.environ["DATABASE_URL"],
+    database_url=os.environ["DATABASE_URL"],
 )
 
 traceveil = FastAPITraceveil(
